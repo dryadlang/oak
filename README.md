@@ -1,13 +1,19 @@
 # oak
-Dryad programing language package manager.
 
-## Development
+Package manager for the [Dryad](https://github.com/dryadlang/source) language.
+Oak reads git repositories and installs library packages into your project.
 
-```sh
-cargo test --workspace
-cargo clippy --workspace --all-targets
-cargo llvm-cov --workspace --fail-under-lines 80
+Status: design phase. See [docs/design.md](docs/design.md) for the plan.
+
+```toml
+# oak.toml
+[package]
+name = "@acme/app"
+version = "0.1.0"
+type = "library"
+
+[dependencies]
+"@acme/math" = { git = "https://github.com/acme/math", version = "^1.0" }
 ```
 
-The file formats are specified in [docs/spec](docs/spec/README.md), with a
-language-independent conformance suite in [spec/conformance](spec/conformance/).
+Planned: `oak init`, `oak add`, `oak install`, `oak update`, `oak tree`.
