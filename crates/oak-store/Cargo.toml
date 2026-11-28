@@ -1,0 +1,17 @@
+[package]
+name = "oak-store"
+description = "Oak's content-addressed cache of package trees."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+oak-source = { path = "../oak-source" }
+oak-spec = { path = "../oak-spec" }
+oak-tree = { path = "../oak-tree" }
+tempfile.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

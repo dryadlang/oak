@@ -152,6 +152,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oak-store"
+version = "0.1.0"
+dependencies = [
+ "oak-source",
+ "oak-spec",
+ "oak-tree",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "oak-tree"
 version = "0.1.0"
 dependencies = [
