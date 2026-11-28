@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/oak-spec"]
+members = ["crates/oak-spec", "crates/oak-tree"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +11,8 @@ repository = "https://github.com/dryadlang/oak"
 [workspace.dependencies]
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+tempfile = "3"
 thiserror = "2"
 toml = "0.8"
 

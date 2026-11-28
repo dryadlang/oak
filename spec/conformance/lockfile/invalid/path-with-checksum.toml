@@ -1,0 +1,8 @@
+# error: checksum-forbidden
+version = 1
+
+[[package]]
+name = "a"
+version = "1.0.0"
+source = "path+p"
+checksum = "sha256:0000000000000000000000000000000000000000000000000000000000000001"
