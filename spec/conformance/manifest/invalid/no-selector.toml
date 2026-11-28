@@ -1,0 +1,6 @@
+# error: dependency-no-selector
+[package]
+name = "@acme/geom"
+version = "1.2.0"
+[dependencies]
+x = { git = "https://h/x" }

@@ -1,0 +1,406 @@
+//! Dependency entries of `[dependencies]`: a table (`{ git = ..., tag = ... }`,
+//! `{ path = ... }`) or the `host:owner/repo@range` shorthand.
+
+use std::path::PathBuf;
+
+use semver::VersionReq;
+use serde::Deserialize;
+
+use crate::error::DependencyError;
+
+/// Where a dependency comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// A git repository and the revision to take from it.
+    Git {
+        /// https, ssh or scp-like URL.
+        url: String,
+        /// How the revision is chosen.
+        selector: Selector,
+    },
+    /// A directory on this machine, relative to the manifest or absolute.
+    Path(PathBuf),
+}
+
+/// How a git dependency picks its revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Selector {
+    /// The highest `v*` tag satisfying the range.
+    Version(VersionReq),
+    /// One tag.
+    Tag(String),
+    /// One commit (7 to 64 hex digits).
+    Rev(String),
+    /// The head of one branch.
+    Branch(String),
+}
+
+/// A validated dependency.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dependency {
+    /// Where it comes from.
+    pub source: Source,
+}
+
+/// Hosts the shorthand understands, with their URL prefix.
+const HOSTS: &[(&str, &str)] = &[
+    ("github", "https://github.com/"),
+    ("gitlab", "https://gitlab.com/"),
+    ("codeberg", "https://codeberg.org/"),
+];
+
+const URL_SCHEMES: &[&str] = &["https://", "ssh://"];
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTable {
+    git: Option<String>,
+    path: Option<String>,
+    version: Option<String>,
+    tag: Option<String>,
+    rev: Option<String>,
+    branch: Option<String>,
+}
+
+impl Dependency {
+    /// Validates one `[dependencies]` value.
+    pub(crate) fn from_toml(value: toml::Value) -> Result<Self, DependencyError> {
+        let source = match value {
+            toml::Value::String(shorthand) => parse_shorthand(&shorthand)?,
+            toml::Value::Table(table) => {
+                let raw = RawTable::deserialize(table)
+                    .map_err(|e| DependencyError::Shape(e.message().to_owned()))?;
+                source_from_table(raw)?
+            }
+            other => {
+                return Err(DependencyError::Shape(format!(
+                    "expected a string or a table, found {}",
+                    other.type_str()
+                )))
+            }
+        };
+        Ok(Self { source })
+    }
+}
+
+fn source_from_table(raw: RawTable) -> Result<Source, DependencyError> {
+    let selectors = [
+        ("version", raw.version),
+        ("tag", raw.tag),
+        ("rev", raw.rev),
+        ("branch", raw.branch),
+    ];
+    match (raw.git, raw.path) {
+        (Some(url), None) => git_source(url, selectors),
+        (None, Some(path)) => path_source(path, selectors),
+        (Some(_), Some(_)) => Err(DependencyError::TwoSources),
+        (None, None) => Err(DependencyError::NoSource),
+    }
+}
+
+type NamedSelector = (&'static str, Option<String>);
+
+fn git_source(url: String, selectors: [NamedSelector; 4]) -> Result<Source, DependencyError> {
+    if !valid_git_url(&url) {
+        return Err(DependencyError::BadUrl(url));
+    }
+    let chosen: Vec<(&'static str, String)> = selectors
+        .into_iter()
+        .filter_map(|(kind, v)| v.map(|v| (kind, v)))
+        .collect();
+    match chosen.as_slice() {
+        [] => Err(DependencyError::NoSelector),
+        [(kind, value)] => Ok(Source::Git {
+            url,
+            selector: selector(kind, value)?,
+        }),
+        many => {
+            let kinds: Vec<&str> = many.iter().map(|(kind, _)| *kind).collect();
+            Err(DependencyError::ManySelectors(kinds.join(", ")))
+        }
+    }
+}
+
+fn path_source(path: String, selectors: [NamedSelector; 4]) -> Result<Source, DependencyError> {
+    if let Some((kind, _)) = selectors.into_iter().find(|(_, v)| v.is_some()) {
+        return Err(DependencyError::SelectorOnPath(kind));
+    }
+    match path.is_empty() || path.contains('\0') {
+        true => Err(DependencyError::BadPath(path)),
+        false => Ok(Source::Path(PathBuf::from(path))),
+    }
+}
+
+fn selector(kind: &'static str, value: &str) -> Result<Selector, DependencyError> {
+    let bad_reference = || DependencyError::BadReference {
+        kind,
+        value: value.to_owned(),
+    };
+    match kind {
+        "version" => VersionReq::parse(value)
+            .map(Selector::Version)
+            .map_err(|_| DependencyError::BadVersionReq(value.to_owned())),
+        "tag" => valid_ref_name(value)
+            .then(|| Selector::Tag(value.to_owned()))
+            .ok_or_else(bad_reference),
+        "branch" => valid_ref_name(value)
+            .then(|| Selector::Branch(value.to_owned()))
+            .ok_or_else(bad_reference),
+        _ => valid_rev(value)
+            .then(|| Selector::Rev(value.to_owned()))
+            .ok_or_else(bad_reference),
+    }
+}
+
+/// `host:owner/repo@range`.
+fn parse_shorthand(text: &str) -> Result<Source, DependencyError> {
+    let bad = || DependencyError::BadShorthand(text.to_owned());
+    let (host, rest) = text.split_once(':').ok_or_else(bad)?;
+    let (repo, range) = rest.split_once('@').ok_or_else(bad)?;
+    let prefix = HOSTS
+        .iter()
+        .find(|(name, _)| *name == host)
+        .map(|(_, prefix)| *prefix)
+        .ok_or_else(|| DependencyError::UnknownHost(host.to_owned()))?;
+    let mut parts = repo.split('/');
+    let well_formed = matches!(
+        (parts.next(), parts.next(), parts.next()),
+        (Some(owner), Some(name), None) if valid_repo_segment(owner) && valid_repo_segment(name)
+    );
+    if !well_formed {
+        return Err(bad());
+    }
+    let req =
+        VersionReq::parse(range).map_err(|_| DependencyError::BadVersionReq(range.to_owned()))?;
+    Ok(Source::Git {
+        url: format!("{prefix}{repo}"),
+        selector: Selector::Version(req),
+    })
+}
+
+fn valid_repo_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && !segment.starts_with('.')
+        && segment
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn has_no_blank_or_control(text: &str) -> bool {
+    text.chars().all(|c| !c.is_whitespace() && !c.is_control())
+}
+
+/// https://..., ssh://... or user@host:path. Never starts with `-`, so a
+/// value cannot be mistaken for an option by `git`.
+fn valid_git_url(url: &str) -> bool {
+    if !has_no_blank_or_control(url) {
+        return false;
+    }
+    let with_scheme = URL_SCHEMES
+        .iter()
+        .any(|scheme| url.strip_prefix(scheme).is_some_and(|r| !r.is_empty()));
+    let scp_like = url
+        .split_once(':')
+        .is_some_and(|(host, path)| host.contains('@') && !host.contains('/') && !path.is_empty());
+    !url.starts_with('-') && (with_scheme || scp_like)
+}
+
+fn valid_ref_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && !name.contains("..")
+        && has_no_blank_or_control(name)
+}
+
+fn valid_rev(rev: &str) -> bool {
+    (7..=64).contains(&rev.len()) && rev.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dep(text: &str) -> Result<Dependency, DependencyError> {
+        let table: toml::Table = toml::from_str(&format!("d = {text}")).unwrap();
+        Dependency::from_toml(table["d"].clone())
+    }
+
+    fn code(text: &str) -> &'static str {
+        dep(text).unwrap_err().code()
+    }
+
+    fn git(url: &str, selector: Selector) -> Source {
+        Source::Git {
+            url: url.into(),
+            selector,
+        }
+    }
+
+    #[test]
+    fn each_selector_form_parses() {
+        let url = "https://example.com/a/b";
+        let cases = [
+            (
+                format!("{{ git = \"{url}\", version = \"^1.2\" }}"),
+                Selector::Version("^1.2".parse().unwrap()),
+            ),
+            (
+                format!("{{ git = \"{url}\", tag = \"v1.0\" }}"),
+                Selector::Tag("v1.0".into()),
+            ),
+            (
+                format!("{{ git = \"{url}\", branch = \"main\" }}"),
+                Selector::Branch("main".into()),
+            ),
+            (
+                format!("{{ git = \"{url}\", rev = \"0123abc\" }}"),
+                Selector::Rev("0123abc".into()),
+            ),
+        ];
+        for (text, selector) in cases {
+            assert_eq!(dep(&text).unwrap().source, git(url, selector), "{text}");
+        }
+    }
+
+    #[test]
+    fn accepted_git_urls() {
+        for url in ["https://h/x", "ssh://git@h/x", "git@github.com:acme/x.git"] {
+            assert!(
+                dep(&format!("{{ git = \"{url}\", tag = \"t\" }}")).is_ok(),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejected_git_urls() {
+        for url in [
+            "http://h/x",
+            "file:///x",
+            "/local/x",
+            "-oops",
+            "-oProxyCommand=x@h:p",
+            "https://",
+            "ssh://",
+            "https://h/a b",
+            "git@h:",
+            "h:x",
+        ] {
+            assert_eq!(
+                code(&format!("{{ git = \"{url}\", tag = \"t\" }}")),
+                "dependency-bad-url",
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn shorthand_expands_known_hosts() {
+        let expected = git(
+            "https://github.com/acme/math",
+            Selector::Version("^2".parse().unwrap()),
+        );
+        assert_eq!(dep("\"github:acme/math@^2\"").unwrap().source, expected);
+        let gitlab = dep("\"gitlab:g/p.q@1\"").unwrap().source;
+        assert_eq!(
+            gitlab,
+            git(
+                "https://gitlab.com/g/p.q",
+                Selector::Version("1".parse().unwrap())
+            )
+        );
+        assert!(dep("\"codeberg:a/b@~1.1\"").is_ok());
+    }
+
+    #[test]
+    fn bad_shorthands() {
+        let cases = [
+            ("\"github:acme/math\"", "dependency-bad-shorthand"),
+            ("\"acme/math@^1\"", "dependency-bad-shorthand"),
+            ("\"github:acme@^1\"", "dependency-bad-shorthand"),
+            ("\"github:a/b/c@^1\"", "dependency-bad-shorthand"),
+            ("\"github:.a/b@^1\"", "dependency-bad-shorthand"),
+            ("\"github:a//b@^1\"", "dependency-bad-shorthand"),
+            ("\"bitbucket:a/b@^1\"", "dependency-unknown-host"),
+            ("\"github:a/b@not-a-range\"", "dependency-bad-version"),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(code(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn path_dependencies() {
+        assert_eq!(
+            dep("{ path = \"../local\" }").unwrap().source,
+            Source::Path("../local".into())
+        );
+        assert_eq!(code("{ path = \"\" }"), "dependency-bad-path");
+        assert_eq!(
+            code("{ path = \"x\", tag = \"v1\" }"),
+            "dependency-selector-on-path"
+        );
+    }
+
+    #[test]
+    fn source_and_selector_rules() {
+        let cases = [
+            ("{ tag = \"v1\" }", "dependency-no-source"),
+            (
+                "{ git = \"https://h/x\", path = \"p\", tag = \"t\" }",
+                "dependency-two-sources",
+            ),
+            ("{ git = \"https://h/x\" }", "dependency-no-selector"),
+            (
+                "{ git = \"https://h/x\", tag = \"a\", branch = \"b\" }",
+                "dependency-many-selectors",
+            ),
+            (
+                "{ git = \"https://h/x\", version = \"nope\" }",
+                "dependency-bad-version",
+            ),
+            (
+                "{ git = \"https://h/x\", rev = \"xyz\" }",
+                "dependency-bad-reference",
+            ),
+            (
+                "{ git = \"https://h/x\", rev = \"abc12\" }",
+                "dependency-bad-reference",
+            ),
+            (
+                "{ git = \"https://h/x\", tag = \"-x\" }",
+                "dependency-bad-reference",
+            ),
+            (
+                "{ git = \"https://h/x\", branch = \"a..b\" }",
+                "dependency-bad-reference",
+            ),
+            (
+                "{ git = \"https://h/x\", tag = \"a b\" }",
+                "dependency-bad-reference",
+            ),
+            (
+                "{ git = \"https://h/x\", tag = \"\" }",
+                "dependency-bad-reference",
+            ),
+            (
+                "{ git = \"https://h/x\", tag = \"t\", extra = 1 }",
+                "invalid-dependency",
+            ),
+            ("{ git = 5, tag = \"t\" }", "invalid-dependency"),
+            ("5", "invalid-dependency"),
+            ("[\"a\"]", "invalid-dependency"),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(code(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn error_messages_name_the_problem() {
+        let message = dep("{ git = \"https://h/x\", tag = \"a\", branch = \"b\" }")
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("tag, branch"), "{message}");
+    }
+}
