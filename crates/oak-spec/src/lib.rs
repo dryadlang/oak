@@ -12,7 +12,9 @@ pub mod manifest;
 pub mod name;
 pub mod tree_hash;
 
-pub use dependency::{Dependency, Selector, Source};
+pub use dependency::{
+    is_valid_git_url, is_valid_ref_name, is_valid_rev, Dependency, Selector, Source,
+};
 pub use error::{DependencyError, ManifestError};
 pub use lockfile::{LockedPackage, LockedSource, Lockfile, LockfileError};
 pub use manifest::{Manifest, Package, PackageKind};

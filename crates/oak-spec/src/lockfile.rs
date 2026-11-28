@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
-use crate::dependency::valid_git_url;
+use crate::dependency::is_valid_git_url;
 use crate::name::{NameError, PackageName};
 use crate::tree_hash::{HashError, TreeHash};
 
@@ -128,7 +128,7 @@ fn is_commit(text: &str) -> bool {
 
 fn parse_git(rest: &str) -> Option<LockedSource> {
     let (url, commit) = rest.rsplit_once('#')?;
-    (valid_git_url(url) && is_commit(commit)).then(|| LockedSource::Git {
+    (is_valid_git_url(url) && is_commit(commit)).then(|| LockedSource::Git {
         url: url.to_owned(),
         commit: commit.to_owned(),
     })

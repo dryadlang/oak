@@ -58,9 +58,37 @@ fn is_executable(_: &fs::Metadata) -> bool {
     false
 }
 
-/// The regular files below `root`, as tree entries.
-pub fn read_entries(root: &Path) -> Result<Vec<TreeEntry>, TreeError> {
-    let mut entries = Vec::new();
+/// A regular file found by [`walk`].
+struct Found<'a> {
+    /// Where it is on disk.
+    path: &'a Path,
+    /// Its path relative to the root, with `/` separators.
+    relative: &'a str,
+    metadata: &'a fs::Metadata,
+}
+
+enum Kind {
+    Symlink,
+    Directory,
+    File,
+    Special,
+}
+
+fn classify(kind: fs::FileType) -> Kind {
+    match (kind.is_symlink(), kind.is_dir(), kind.is_file()) {
+        (true, _, _) => Kind::Symlink,
+        (_, true, _) => Kind::Directory,
+        (_, _, true) => Kind::File,
+        _ => Kind::Special,
+    }
+}
+
+/// Calls `on_file` for every regular file below `root`, applying the tree
+/// rules (symlinks, special files, UTF-8 names, root `.git`).
+fn walk(
+    root: &Path,
+    mut on_file: impl FnMut(Found<'_>) -> Result<(), TreeError>,
+) -> Result<(), TreeError> {
     let mut pending = vec![(root.to_owned(), String::new())];
     while let Some((dir, prefix)) = pending.pop() {
         for item in fs::read_dir(&dir).map_err(io_error(&dir))? {
@@ -75,25 +103,49 @@ pub fn read_entries(root: &Path) -> Result<Vec<TreeEntry>, TreeError> {
             }
             let relative = format!("{prefix}{name}");
             let metadata = fs::symlink_metadata(&path).map_err(io_error(&path))?;
-            let kind = metadata.file_type();
-            if kind.is_symlink() {
-                return Err(TreeError::Symlink(path));
-            } else if kind.is_dir() {
-                pending.push((path, format!("{relative}/")));
-            } else if kind.is_file() {
-                let file = File::open(&path).map_err(io_error(&path))?;
-                let digest = FileDigest::of_reader(file).map_err(io_error(&path))?;
-                entries.push(TreeEntry {
-                    path: relative,
-                    executable: is_executable(&metadata),
-                    digest,
-                });
-            } else {
-                return Err(TreeError::SpecialFile(path));
+            match classify(metadata.file_type()) {
+                Kind::Symlink => return Err(TreeError::Symlink(path)),
+                Kind::Special => return Err(TreeError::SpecialFile(path)),
+                Kind::Directory => pending.push((path, format!("{relative}/"))),
+                Kind::File => on_file(Found {
+                    path: &path,
+                    relative: &relative,
+                    metadata: &metadata,
+                })?,
             }
         }
     }
+    Ok(())
+}
+
+/// The regular files below `root`, as tree entries.
+pub fn read_entries(root: &Path) -> Result<Vec<TreeEntry>, TreeError> {
+    let mut entries = Vec::new();
+    walk(root, |found| {
+        let file = File::open(found.path).map_err(io_error(found.path))?;
+        let digest = FileDigest::of_reader(file).map_err(io_error(found.path))?;
+        entries.push(TreeEntry {
+            path: found.relative.to_owned(),
+            executable: is_executable(found.metadata),
+            digest,
+        });
+        Ok(())
+    })?;
     Ok(entries)
+}
+
+/// Copies the package tree at `from` into the existing directory `to`, under
+/// the same rules as hashing, so the copy has the same hash. Keeps the
+/// executable bit.
+pub fn copy_tree(from: &Path, to: &Path) -> Result<(), TreeError> {
+    walk(from, |found| {
+        let target = to.join(found.relative);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(io_error(parent))?;
+        }
+        fs::copy(found.path, &target).map_err(io_error(&target))?;
+        Ok(())
+    })
 }
 
 /// The canonical hash of the directory `root`.
@@ -190,6 +242,51 @@ mod tests {
         let dir = TempDir::new().unwrap();
         fs::write(dir.path().join(OsStr::from_bytes(b"bad\xff")), "x").unwrap();
         assert!(matches!(hash_dir(dir.path()), Err(TreeError::NonUtf8(_))));
+    }
+
+    #[test]
+    fn a_copy_has_the_same_hash_and_keeps_the_executable_bit() {
+        let from = TempDir::new().unwrap();
+        write(from.path(), "a.dyd", "one");
+        write(from.path(), "src/run", "two");
+        write(from.path(), ".git/HEAD", "ref");
+        fs::set_permissions(
+            from.path().join("src/run"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        let to = TempDir::new().unwrap();
+        copy_tree(from.path(), to.path()).unwrap();
+        assert_eq!(hash_dir(to.path()).unwrap(), hash_dir(from.path()).unwrap());
+        assert!(!to.path().join(".git").exists());
+        assert_eq!(
+            fs::read_to_string(to.path().join("src/run")).unwrap(),
+            "two"
+        );
+    }
+
+    #[test]
+    fn copying_applies_the_same_rules_as_hashing() {
+        let from = TempDir::new().unwrap();
+        write(from.path(), "a", "1");
+        symlink("a", from.path().join("link")).unwrap();
+        let to = TempDir::new().unwrap();
+        assert!(matches!(
+            copy_tree(from.path(), to.path()),
+            Err(TreeError::Symlink(_))
+        ));
+    }
+
+    #[test]
+    fn copying_reports_a_file_where_a_directory_is_needed() {
+        let from = TempDir::new().unwrap();
+        write(from.path(), "a/b", "2");
+        let to = TempDir::new().unwrap();
+        write(to.path(), "a", "occupied");
+        assert!(matches!(
+            copy_tree(from.path(), to.path()),
+            Err(TreeError::Io { .. })
+        ));
     }
 
     #[test]
