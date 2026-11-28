@@ -1,0 +1,6 @@
+# error: dependency-bad-url
+[package]
+name = "@acme/geom"
+version = "1.2.0"
+[dependencies]
+x = { git = "http://h/x", tag = "v1" }

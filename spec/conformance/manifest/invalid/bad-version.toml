@@ -1,0 +1,4 @@
+# error: invalid-version
+[package]
+name = "a"
+version = "1.0"

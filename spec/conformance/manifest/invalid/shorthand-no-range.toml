@@ -1,0 +1,6 @@
+# error: dependency-bad-shorthand
+[package]
+name = "@acme/geom"
+version = "1.2.0"
+[dependencies]
+x = "github:acme/math"

@@ -1,0 +1,6 @@
+# error: dependency-unknown-host
+[package]
+name = "@acme/geom"
+version = "1.2.0"
+[dependencies]
+x = "bitbucket:a/b@1"

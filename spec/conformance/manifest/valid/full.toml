@@ -1,0 +1,16 @@
+[package]
+name = "@acme/geom"
+version = "1.2.0"
+type = "library"
+entry = "src/geom.dyd"
+dryad = ">=2.0"
+description = "2D geometry"
+license = "MIT"
+
+[dependencies]
+"@acme/math" = { git = "https://github.com/acme/math", version = "^1.0" }
+"@acme/color" = { git = "git@github.com:acme/color.git", tag = "v0.3.1" }
+"@acme/draft" = { git = "ssh://git@example.com/acme/draft", branch = "main" }
+"@acme/pinned" = { git = "https://example.com/acme/pinned", rev = "0123abcdef" }
+"@acme/short" = "github:acme/short@^2"
+local = { path = "../local" }
