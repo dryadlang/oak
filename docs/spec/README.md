@@ -8,5 +8,7 @@ language-independent conformance suite is in
 | Document | Covers |
 |----------|--------|
 | [manifest.md](manifest.md) | `oak.toml` and package names |
+| [lockfile.md](lockfile.md) | `oak.lock` |
+| [tree-hash.md](tree-hash.md) | The canonical hash of a package's files |
 
-Planned: the lockfile, the tree hash and the install layout.
+Planned: the install layout.

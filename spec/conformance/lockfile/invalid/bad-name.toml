@@ -1,0 +1,8 @@
+# error: invalid-name
+version = 1
+
+[[package]]
+name = "Bad"
+version = "1.0.0"
+source = "git+https://h/x#0123456789abcdef0123456789abcdef01234567"
+checksum = "sha256:0000000000000000000000000000000000000000000000000000000000000001"

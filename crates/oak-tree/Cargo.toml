@@ -1,0 +1,17 @@
+[package]
+name = "oak-tree"
+description = "Reads a directory as an Oak package tree and computes its canonical hash."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+oak-spec = { path = "../oak-spec" }
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

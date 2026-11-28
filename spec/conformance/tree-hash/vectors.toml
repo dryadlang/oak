@@ -1,0 +1,62 @@
+# Canonical tree hash vectors (docs/spec/tree-hash.md).
+# Expected values were computed by an independent Python implementation.
+
+[[vector]]
+name = "empty tree"
+expected = "sha256:5ce5c22cef8d078cc290211c880da59197a3a3ceeffa8e35273a01abc29b47d2"
+
+[[vector]]
+name = "one file"
+expected = "sha256:122d43040ca34731c1b0ee5417d2ee1e0811b0239319a513d408b4c285dbda50"
+[[vector.file]]
+path = "a.dyd"
+executable = false
+content = "x"
+
+[[vector]]
+name = "executable"
+expected = "sha256:b679392fb9df0ff30b638ff8742ad2030aed89d47fedc840f5be048b33400aa3"
+[[vector.file]]
+path = "run"
+executable = true
+content = "x"
+
+[[vector]]
+name = "nested, unordered"
+expected = "sha256:a8de2dd95fc1141dc726488b2828e720b2ede2e1f190768e6dda75c5b47b7b2a"
+[[vector.file]]
+path = "src/b.dyd"
+executable = false
+content = "2"
+[[vector.file]]
+path = "a.dyd"
+executable = false
+content = "1"
+[[vector.file]]
+path = "src/deep/c.dyd"
+executable = false
+content = ""
+
+[[vector]]
+name = "path boundary"
+expected = "sha256:a4b2bcf59498528266c2f438445b86ca4b85dadb0028af6fedf8447d17cb69cc"
+[[vector.file]]
+path = "ab"
+executable = false
+content = "c"
+
+[[vector]]
+name = "content boundary"
+expected = "sha256:5f861e22bf4f6645c5b9a6dd4fd6a53ed121c2836ced1a40c1883f1f7bb955dc"
+[[vector.file]]
+path = "a"
+executable = false
+content = "bc"
+
+[[vector]]
+name = "non-ascii path and content"
+expected = "sha256:0df0b3f29ad81daa5eb73cb8258ac087ecab355bb4358f0a9120935639a09add"
+[[vector.file]]
+path = "módulo/ação.dyd"
+executable = false
+content = "olá, mundo\n"

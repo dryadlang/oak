@@ -1,0 +1,19 @@
+version = 1
+
+[[package]]
+name = "@acme/geom"
+version = "0.3.0"
+source = "git+https://h/x#0123456789abcdef0123456789abcdef01234567"
+checksum = "sha256:0000000000000000000000000000000000000000000000000000000000000002"
+dependencies = ["@acme/math", "local"]
+
+[[package]]
+name = "@acme/math"
+version = "1.2.0"
+source = "git+https://h/x#0123456789abcdef0123456789abcdef01234567"
+checksum = "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+
+[[package]]
+name = "local"
+version = "0.1.0"
+source = "path+../local"

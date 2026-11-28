@@ -1,0 +1,7 @@
+# error: checksum-required
+version = 1
+
+[[package]]
+name = "a"
+version = "1.0.0"
+source = "git+https://h/x#0123456789abcdef0123456789abcdef01234567"

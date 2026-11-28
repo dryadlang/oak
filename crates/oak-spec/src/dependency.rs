@@ -192,7 +192,7 @@ fn has_no_blank_or_control(text: &str) -> bool {
 
 /// https://..., ssh://... or user@host:path. Never starts with `-`, so a
 /// value cannot be mistaken for an option by `git`.
-fn valid_git_url(url: &str) -> bool {
+pub(crate) fn valid_git_url(url: &str) -> bool {
     if !has_no_blank_or_control(url) {
         return false;
     }
@@ -212,7 +212,7 @@ fn valid_ref_name(name: &str) -> bool {
         && has_no_blank_or_control(name)
 }
 
-fn valid_rev(rev: &str) -> bool {
+pub(crate) fn valid_rev(rev: &str) -> bool {
     (7..=64).contains(&rev.len()) && rev.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
