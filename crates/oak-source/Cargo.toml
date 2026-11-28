@@ -1,0 +1,17 @@
+[package]
+name = "oak-source"
+description = "Where packages come from: git repositories and local directories."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+oak-spec = { path = "../oak-spec" }
+oak-tree = { path = "../oak-tree" }
+semver.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

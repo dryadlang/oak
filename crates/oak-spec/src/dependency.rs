@@ -101,7 +101,7 @@ fn source_from_table(raw: RawTable) -> Result<Source, DependencyError> {
 type NamedSelector = (&'static str, Option<String>);
 
 fn git_source(url: String, selectors: [NamedSelector; 4]) -> Result<Source, DependencyError> {
-    if !valid_git_url(&url) {
+    if !is_valid_git_url(&url) {
         return Err(DependencyError::BadUrl(url));
     }
     let chosen: Vec<(&'static str, String)> = selectors
@@ -140,13 +140,13 @@ fn selector(kind: &'static str, value: &str) -> Result<Selector, DependencyError
         "version" => VersionReq::parse(value)
             .map(Selector::Version)
             .map_err(|_| DependencyError::BadVersionReq(value.to_owned())),
-        "tag" => valid_ref_name(value)
+        "tag" => is_valid_ref_name(value)
             .then(|| Selector::Tag(value.to_owned()))
             .ok_or_else(bad_reference),
-        "branch" => valid_ref_name(value)
+        "branch" => is_valid_ref_name(value)
             .then(|| Selector::Branch(value.to_owned()))
             .ok_or_else(bad_reference),
-        _ => valid_rev(value)
+        _ => is_valid_rev(value)
             .then(|| Selector::Rev(value.to_owned()))
             .ok_or_else(bad_reference),
     }
@@ -192,7 +192,7 @@ fn has_no_blank_or_control(text: &str) -> bool {
 
 /// https://..., ssh://... or user@host:path. Never starts with `-`, so a
 /// value cannot be mistaken for an option by `git`.
-pub(crate) fn valid_git_url(url: &str) -> bool {
+pub fn is_valid_git_url(url: &str) -> bool {
     if !has_no_blank_or_control(url) {
         return false;
     }
@@ -205,14 +205,17 @@ pub(crate) fn valid_git_url(url: &str) -> bool {
     !url.starts_with('-') && (with_scheme || scp_like)
 }
 
-fn valid_ref_name(name: &str) -> bool {
+/// Whether `name` is an acceptable tag or branch name: non-empty, not starting
+/// with `-`, without `..`, whitespace or control characters.
+pub fn is_valid_ref_name(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('-')
         && !name.contains("..")
         && has_no_blank_or_control(name)
 }
 
-pub(crate) fn valid_rev(rev: &str) -> bool {
+/// Whether `rev` is a commit id: 7 to 64 hex digits.
+pub fn is_valid_rev(rev: &str) -> bool {
     (7..=64).contains(&rev.len()) && rev.bytes().all(|b| b.is_ascii_hexdigit())
 }
 

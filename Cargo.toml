@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/oak-spec", "crates/oak-tree"]
+members = ["crates/oak-spec", "crates/oak-tree", "crates/oak-source"]
 
 [workspace.package]
 version = "0.1.0"
