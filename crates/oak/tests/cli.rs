@@ -297,3 +297,39 @@ fn update_installs_again_ignoring_the_lock() {
         stdout(&update)
     );
 }
+
+#[test]
+fn colour_is_off_in_a_pipe_and_can_be_forced() {
+    let fixture = Fixture::new();
+    let plain = fixture.oak(&["install"]);
+    assert!(!stdout(&plain).contains('\x1b'), "{:?}", stdout(&plain));
+
+    let forced = fixture.oak(&["--color", "always", "install", "--locked"]);
+    let text = stdout(&forced);
+    assert!(text.contains("\x1b[36m+\x1b[0m greet 0.2.0\n"), "{text:?}");
+    assert!(
+        text.contains("\x1b[36mInstalled\x1b[0m 1 package"),
+        "{text:?}"
+    );
+    assert!(
+        !text.contains('\r'),
+        "no spinner without a terminal: {text:?}"
+    );
+
+    let never = fixture.oak(&["--color", "never", "install", "--locked"]);
+    assert!(!stdout(&never).contains('\x1b'));
+    let bad = fixture.oak(&["--color", "sometimes", "install"]);
+    assert_eq!(bad.status.code(), Some(2));
+}
+
+#[test]
+fn errors_are_painted_only_when_asked_and_stay_one_stream() {
+    let fixture = Fixture::new();
+    let output = fixture.oak(&["--color", "always", "install", "--locked"]);
+    assert!(
+        stderr(&output).starts_with("\x1b[1;31merror:\x1b[0m oak.lock does not exist"),
+        "{:?}",
+        stderr(&output)
+    );
+    assert!(stdout(&output).is_empty());
+}

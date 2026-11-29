@@ -111,14 +111,20 @@ are two consumers of the same stream, so behaviour never differs between them.
 
 ## Interface
 
-Plain output by default, one line per event, no colour unless attached to a
-terminal, `NO_COLOR` respected, `--json` for machine output. When stdout is a
-terminal, `oak install` and `oak add` show a TUI built with ratatui: a short
-list of packages with one state each (waiting, fetching, linking, done), one
-accent colour, no animation beyond a single spinner, and a summary at the end.
-A dependency conflict opens a small, readable explanation instead of a wall of
-text. The TUI is a thin renderer over the event stream; it can be removed
-without touching the logic.
+Plain output by default: one line per event, no colour unless attached to a
+terminal, `NO_COLOR` respected, `--json` for machine output (`tree`, `why`).
+When stdout is a terminal, `install`, `add`, `remove` and `update` also show
+one spinner with what is happening now (resolving, fetching 2/5, linking),
+above which the usual lines scroll. There is one accent colour, dim text for
+what is secondary, and red for errors. A dependency conflict is printed as a
+short explanation, indented under the error line.
+
+This is an inline view, not a full-screen application: nothing takes over the
+terminal, nothing needs raw mode, and what is printed stays in the scrollback.
+It is a thin renderer over the event stream (`crates/oak/src/ui`) and has no
+dependencies beyond the standard library; ratatui was considered and left out
+because there is nothing to navigate. If an interactive view is ever wanted
+(for example browsing `oak tree`), it can be added as another renderer.
 
 ## Security
 
@@ -150,7 +156,7 @@ without touching the logic.
 5. **Resolver**: semver solving over a `Source`, conflict reports.
 6. **Linker and `oak install`**: build `dryad_modules/`, `--locked`.
 7. **Commands**: `init`, `add`, `remove`, `update`, `tree`, `why`, JSON output.
-8. **TUI**: event renderer for install and add.
+8. **Terminal interface**: colour, a live status line, error layout.
 9. **Dryad integration**: end-to-end tests that run `dryad` against an installed
    project; docs in the Dryad repository; `oak build`.
 10. **Website** (`oak-website`): start clean. Documentation and a static package

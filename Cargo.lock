@@ -254,6 +254,7 @@ dependencies = [
  "semver",
  "serde_json",
  "tempfile",
+ "thiserror",
 ]
 
 [[package]]

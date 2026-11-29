@@ -485,3 +485,59 @@ fn a_package_is_replaced_completely_when_its_version_changes() {
     assert!(!world.modules().join("math/old.dyd").exists());
     assert!(world.modules().join("math/math.dyd").exists());
 }
+
+fn fetching(events: &[Event]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Fetching {
+                name,
+                position,
+                total,
+                ..
+            } => Some(format!("{name} {position}/{total}")),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn fetches_are_announced_in_order_and_only_when_needed() {
+    let world = standard();
+    let (_, events) = world.install(Mode::Normal).unwrap();
+    assert_eq!(fetching(&events), ["geom 1/2", "math 2/2"]);
+    // Each announcement comes before the package is reported stored.
+    let position = |wanted: &Event| events.iter().position(|e| e == wanted).unwrap();
+    let announced = position(
+        &events[events
+            .iter()
+            .position(|e| matches!(e, Event::Fetching { .. }))
+            .unwrap()],
+    );
+    let stored = events
+        .iter()
+        .position(|e| matches!(e, Event::Stored { .. }))
+        .unwrap();
+    assert!(announced < stored);
+    // Linking is announced once, after everything is stored and before anything is linked.
+    let linking = events.iter().position(|e| *e == Event::Linking).unwrap();
+    assert_eq!(events.iter().filter(|e| **e == Event::Linking).count(), 1);
+    assert!(
+        events
+            .iter()
+            .rposition(|e| matches!(e, Event::Stored { .. }))
+            .unwrap()
+            < linking
+    );
+    assert!(
+        linking
+            < events
+                .iter()
+                .position(|e| matches!(e, Event::Linked { .. }))
+                .unwrap()
+    );
+
+    let (_, again) = world.install(Mode::Normal).unwrap();
+    assert!(fetching(&again).is_empty(), "{again:?}");
+    assert_eq!(again.iter().filter(|e| **e == Event::Linking).count(), 1);
+}

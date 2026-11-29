@@ -66,4 +66,11 @@ Wrote oak.lock
 Installed 2 packages (2 fetched, 0 cached)
 ```
 
-Errors go to standard error as `error: <message>` with exit status 1.
+On a terminal the same lines appear, with the markers (`+`, `fetched`) coloured,
+and a spinner line below them says what is going on: `Resolving dependencies`,
+`Fetching @acme/math 1.2.0 (1/2)`, `Linking packages`. The spinner is removed
+before the summary. See [commands.md](commands.md#output) for when each applies.
+
+Errors go to standard error as `error: <message>` with exit status 1. When the
+message has several lines (a conflict, for example) the first follows `error:`
+and the others are indented two spaces.
