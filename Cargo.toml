@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/oak-registry", "crates/oak-spec", "crates/oak-tree", "crates/oak-source", "crates/oak-store", "crates/oak-resolve", "crates/oak-link", "crates/oak-core", "crates/oak"]
+members = ["crates/dryadup", "crates/oak-registry", "crates/oak-spec", "crates/oak-tree", "crates/oak-source", "crates/oak-store", "crates/oak-resolve", "crates/oak-link", "crates/oak-core", "crates/oak"]
 
 [workspace.package]
 version = "0.1.0"
