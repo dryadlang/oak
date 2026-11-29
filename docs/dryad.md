@@ -52,7 +52,9 @@ math/
 └── math.dyd          # the entry point: the last segment of the name
 ```
 
-- Name the entry file after the last segment of the package name.
+- Name the entry file after the last segment of the package name. The manifest
+  has an `entry` field, but the Dryad runtime does not read it yet: only this
+  naming is found.
 - Tag releases `v1.2.0`; the version in `oak.toml` must agree.
 - Import your own dependencies by name, as an application does:
   `import { Math_Double } from "@acme/math";`. They are installed next to you
