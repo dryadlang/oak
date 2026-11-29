@@ -38,3 +38,27 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@cargo-llvm-cov
       - run: cargo llvm-cov --workspace --fail-under-lines 80
+
+  dryad:
+    name: Dryad integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: dryadlang/source
+          ref: main
+          path: dryad-source
+      - name: Build dryad
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build libssl-dev
+          cmake -S dryad-source/src -B dryad-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDRYAD_BUILD_TESTS=OFF -DDRYAD_BUILD_BENCHMARKS=OFF
+          cmake --build dryad-build --target dryad --parallel
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Packages installed by Oak import in Dryad
+        env:
+          DRYAD_BIN: ${{ github.workspace }}/dryad-build/bin/dryad
+          OAK_REQUIRE_DRYAD: "1"
+        run: cargo test -p oak-core --test dryad

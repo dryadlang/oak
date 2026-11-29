@@ -27,4 +27,5 @@ oak update                       # newest versions oak.toml allows
 oak tree                         # what is installed, and why (oak why NAME)
 ```
 
-See [docs/commands.md](docs/commands.md).
+See [docs/commands.md](docs/commands.md), and [docs/dryad.md](docs/dryad.md) for
+importing installed packages from Dryad.
