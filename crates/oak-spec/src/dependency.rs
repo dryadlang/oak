@@ -1,6 +1,7 @@
 //! Dependency entries of `[dependencies]`: a table (`{ git = ..., tag = ... }`,
 //! `{ path = ... }`) or the `host:owner/repo@range` shorthand.
 
+use std::fmt;
 use std::path::PathBuf;
 
 use semver::VersionReq;
@@ -33,6 +34,26 @@ pub enum Selector {
     Rev(String),
     /// The head of one branch.
     Branch(String),
+}
+
+impl fmt::Display for Selector {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Version(requirement) => write!(f, "{requirement}"),
+            Self::Tag(tag) => write!(f, "tag {tag}"),
+            Self::Rev(rev) => write!(f, "rev {rev}"),
+            Self::Branch(branch) => write!(f, "branch {branch}"),
+        }
+    }
+}
+
+impl fmt::Display for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Git { url, selector } => write!(f, "{selector} from {url}"),
+            Self::Path(path) => write!(f, "path {}", path.display()),
+        }
+    }
 }
 
 /// A validated dependency.
@@ -263,6 +284,29 @@ mod tests {
         for (text, selector) in cases {
             assert_eq!(dep(&text).unwrap().source, git(url, selector), "{text}");
         }
+    }
+
+    #[test]
+    fn sources_and_selectors_print_readably() {
+        let url = "https://h/x";
+        let shown = |text: &str| dep(text).unwrap().source.to_string();
+        assert_eq!(
+            shown(&format!("{{ git = \"{url}\", version = \"^1.2\" }}")),
+            "^1.2 from https://h/x"
+        );
+        assert_eq!(
+            shown(&format!("{{ git = \"{url}\", tag = \"v1\" }}")),
+            "tag v1 from https://h/x"
+        );
+        assert_eq!(
+            shown(&format!("{{ git = \"{url}\", branch = \"main\" }}")),
+            "branch main from https://h/x"
+        );
+        assert_eq!(
+            shown(&format!("{{ git = \"{url}\", rev = \"0123abc\" }}")),
+            "rev 0123abc from https://h/x"
+        );
+        assert_eq!(shown("{ path = \"../p\" }"), "path ../p");
     }
 
     #[test]
