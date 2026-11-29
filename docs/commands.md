@@ -1,8 +1,24 @@
 # Commands
 
-All commands accept `-C DIR` to act on another directory than the current one.
-Errors go to standard error as `error: <message>` and the exit status is 1
-(2 for a command line that does not parse).
+All commands accept `-C DIR` to act on another directory than the current one,
+and `--color auto|always|never`. Errors go to standard error as
+`error: <message>` and the exit status is 1 (2 for a command line that does not
+parse).
+
+## Output
+
+| Situation | Colour | Spinner |
+|-----------|--------|---------|
+| Output is piped or redirected (CI logs) | no | no |
+| Terminal | yes | yes |
+| Terminal with `NO_COLOR` set to anything non-empty | no | yes |
+| `TERM=dumb` | no | no |
+| `--color always` | yes | only on a terminal |
+| `--color never` | no | as for a terminal |
+
+Colour is decided separately for standard output and standard error. The
+width used to cut the spinner line is `COLUMNS`, or 80. What is printed without
+colour is exactly what a pipe receives.
 
 ## `oak init [NAME]`
 

@@ -9,6 +9,18 @@ pub enum Event {
     Resolving,
     /// `oak.lock` was written.
     LockWritten,
+    /// A package is about to be fetched into the store. Only sent for packages
+    /// the store does not have yet.
+    Fetching {
+        /// The package.
+        name: PackageName,
+        /// Its version.
+        version: Version,
+        /// Which fetch this is, from 1.
+        position: usize,
+        /// How many fetches there will be.
+        total: usize,
+    },
     /// A package is now in the store.
     Stored {
         /// The package.
@@ -23,6 +35,8 @@ pub enum Event {
         /// The package.
         name: PackageName,
     },
+    /// `dryad_modules/` is about to be brought up to date.
+    Linking,
     /// A package was installed or replaced in `dryad_modules/`.
     Linked {
         /// The package.

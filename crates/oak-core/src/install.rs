@@ -255,7 +255,23 @@ impl Installer {
             }
         }
 
+        let missing: BTreeSet<&PackageName> = lock
+            .packages
+            .iter()
+            .filter(|(_, package)| package.checksum.is_some_and(|hash| !before.contains(&hash)))
+            .map(|(name, _)| name)
+            .collect();
+        let mut position = 0;
         for (name, package) in &lock.packages {
+            if missing.contains(name) {
+                position += 1;
+                on_event(Event::Fetching {
+                    name: name.clone(),
+                    version: package.version.clone(),
+                    position,
+                    total: missing.len(),
+                });
+            }
             let repaired = self.ensure_stored(name, package, on_event)?;
             let Some(checksum) = package.checksum else {
                 continue;
@@ -277,6 +293,7 @@ impl Installer {
             .iter()
             .map(|(name, package)| self.link_entry(name, package))
             .collect();
+        on_event(Event::Linking);
         let linked = self.linker.sync(&self.project.modules_dir(), &entries)?;
         report.linked = linked.linked.len();
         report.removed = linked.removed.len();

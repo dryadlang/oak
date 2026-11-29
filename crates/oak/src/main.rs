@@ -1,18 +1,21 @@
 //! The `oak` command.
 
 mod render;
+mod ui;
 
 use std::error::Error;
+use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use oak_core::{
-    default_package_name, init, parse_origin, read_lock, tree, why, Event, InstallError, Installer,
-    Mode, Project, Report, SelectorFlags,
+    default_package_name, init, parse_origin, read_lock, tree, why, InstallError, Installer, Mode,
+    Project, Report, SelectorFlags,
 };
 use oak_spec::PackageName;
 use oak_store::Store;
+use ui::{ColorChoice, Output};
 
 /// The Dryad package manager.
 #[derive(Debug, Parser)]
@@ -21,6 +24,16 @@ struct Cli {
     /// The project directory (default: the current directory).
     #[arg(short = 'C', long, global = true, value_name = "DIR")]
     project: Option<PathBuf>,
+
+    /// When to use colour.
+    #[arg(
+        long,
+        global = true,
+        value_enum,
+        value_name = "WHEN",
+        default_value = "auto"
+    )]
+    color: ColorChoice,
 
     #[command(subcommand)]
     command: Command,
@@ -105,17 +118,12 @@ fn installer(project: Project) -> Result<Installer, Box<dyn Error>> {
     Ok(Installer::new(project, Store::open_default()?))
 }
 
-fn print_event(event: Event) {
-    if let Some(line) = render::event_line(&event) {
-        println!("{line}");
-    }
+fn print_summary(report: &Report, output: &Output) {
+    println!("{}", render::summary(report, output.out()));
 }
 
-fn print_summary(report: &Report) {
-    println!("{}", render::summary(report));
-}
-
-fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
+fn run(cli: Cli, output: &Output) -> Result<(), Box<dyn Error>> {
+    let theme = output.out();
     let directory = cli.project.unwrap_or_else(|| PathBuf::from("."));
     let project = Project::new(&directory);
     match cli.command {
@@ -132,33 +140,42 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 }
             };
             init(&project, &name)?;
-            println!("Created oak.toml for {name}");
+            println!("{} oak.toml for {name}", theme.accent("Created"));
         }
         Command::Install { locked } => {
             let mode = match locked {
                 true => Mode::Locked,
                 false => Mode::Normal,
             };
-            print_summary(&installer(project)?.install(mode, &mut print_event)?);
+            let installer = installer(project)?;
+            let report =
+                output.track(io::stdout(), |on_event| installer.install(mode, on_event))?;
+            print_summary(&report, output);
         }
         Command::Add { spec, revision } => {
             let origin = parse_origin(&spec, &revision.into())?;
-            let added = installer(project)?.add(&origin, &mut print_event)?;
-            println!("{}", render::added(&added));
-            print_summary(&added.report);
+            let installer = installer(project)?;
+            let added = output.track(io::stdout(), |on_event| installer.add(&origin, on_event))?;
+            println!("{}", render::added(&added, theme));
+            print_summary(&added.report, output);
         }
         Command::Remove { name } => {
-            installer(project)?.remove(&name, &mut print_event)?;
-            println!("Removed {name}");
+            let installer = installer(project)?;
+            output.track(io::stdout(), |on_event| installer.remove(&name, on_event))?;
+            println!("{} {name}", theme.accent("Removed"));
         }
         Command::Update => {
-            print_summary(&installer(project)?.install(Mode::Update, &mut print_event)?);
+            let installer = installer(project)?;
+            let report = output.track(io::stdout(), |on_event| {
+                installer.install(Mode::Update, on_event)
+            })?;
+            print_summary(&report, output);
         }
         Command::Tree { json } => {
             let roots = tree(&read_lock(&project)?);
             match json {
                 true => println!("{}", render::tree_json(&roots)),
-                false => print!("{}", render::tree_text(&roots)),
+                false => print!("{}", render::tree_text(&roots, theme)),
             }
         }
         Command::Why { name, json } => {
@@ -166,7 +183,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 .ok_or_else(|| InstallError::NotInstalled(name.clone()))?;
             match json {
                 true => println!("{}", render::why_json(&name, &paths)),
-                false => print!("{}", render::why_text(&name, &paths)),
+                false => print!("{}", render::why_text(&name, &paths, theme)),
             }
         }
     }
@@ -174,10 +191,12 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    let cli = Cli::parse();
+    let output = Output::detect(cli.color);
+    match run(cli, &output) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("error: {error}");
+            eprintln!("{}", render::error_text(error.as_ref(), output.err()));
             ExitCode::FAILURE
         }
     }
