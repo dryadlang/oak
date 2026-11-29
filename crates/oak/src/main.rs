@@ -6,8 +6,12 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
-use oak_core::{Installer, Mode, Project};
+use clap::{Args, Parser, Subcommand};
+use oak_core::{
+    default_package_name, init, parse_origin, read_lock, tree, why, Event, InstallError, Installer,
+    Mode, Project, Report, SelectorFlags,
+};
+use oak_spec::PackageName;
 use oak_store::Store;
 
 /// The Dryad package manager.
@@ -22,31 +26,151 @@ struct Cli {
     command: Command,
 }
 
+/// Which revision of a package to depend on. At most one.
+#[derive(Debug, Args)]
+struct Revision {
+    /// A version range, like "^1.2".
+    #[arg(long, value_name = "RANGE")]
+    version: Option<String>,
+    /// A tag.
+    #[arg(long, value_name = "TAG")]
+    tag: Option<String>,
+    /// A branch.
+    #[arg(long, value_name = "BRANCH")]
+    branch: Option<String>,
+    /// A commit.
+    #[arg(long, value_name = "COMMIT")]
+    rev: Option<String>,
+}
+
+impl From<Revision> for SelectorFlags {
+    fn from(revision: Revision) -> Self {
+        Self {
+            version: revision.version,
+            tag: revision.tag,
+            branch: revision.branch,
+            rev: revision.rev,
+        }
+    }
+}
+
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Create an oak.toml.
+    Init {
+        /// The package name (default: from the directory name).
+        name: Option<PackageName>,
+    },
     /// Install the dependencies in oak.toml into dryad_modules/.
     Install {
         /// Fail instead of changing oak.lock.
         #[arg(long)]
         locked: bool,
     },
+    /// Add a dependency and install it.
+    ///
+    /// SPEC is github:owner/repo@RANGE (also gitlab: and codeberg:), a git
+    /// URL, or a local directory (starting with ./, ../ or /). Without a
+    /// revision the newest version tag is used.
+    Add {
+        /// What to add.
+        spec: String,
+        #[command(flatten)]
+        revision: Revision,
+    },
+    /// Remove a dependency.
+    Remove {
+        /// The package.
+        name: PackageName,
+    },
+    /// Install the newest versions that oak.toml allows, ignoring oak.lock.
+    Update,
+    /// Show the installed packages as a tree.
+    Tree {
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show why a package is installed.
+    Why {
+        /// The package.
+        name: PackageName,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+fn installer(project: Project) -> Result<Installer, Box<dyn Error>> {
+    Ok(Installer::new(project, Store::open_default()?))
+}
+
+fn print_event(event: Event) {
+    if let Some(line) = render::event_line(&event) {
+        println!("{line}");
+    }
+}
+
+fn print_summary(report: &Report) {
+    println!("{}", render::summary(report));
 }
 
 fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
-    let project = Project::new(cli.project.unwrap_or_else(|| PathBuf::from(".")));
+    let directory = cli.project.unwrap_or_else(|| PathBuf::from("."));
+    let project = Project::new(&directory);
     match cli.command {
-        Command::Install { locked } => {
-            let mode = if locked { Mode::Locked } else { Mode::Normal };
-            let installer = Installer::new(project, Store::open_default()?);
-            let report = installer.install(mode, &mut |event| {
-                if let Some(line) = render::event_line(&event) {
-                    println!("{line}");
+        Command::Init { name } => {
+            let name = match name {
+                Some(name) => name,
+                None => {
+                    let absolute = std::fs::canonicalize(&directory)?;
+                    let directory = absolute
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    default_package_name(&directory)
                 }
-            })?;
-            println!("{}", render::summary(&report));
-            Ok(())
+            };
+            init(&project, &name)?;
+            println!("Created oak.toml for {name}");
+        }
+        Command::Install { locked } => {
+            let mode = match locked {
+                true => Mode::Locked,
+                false => Mode::Normal,
+            };
+            print_summary(&installer(project)?.install(mode, &mut print_event)?);
+        }
+        Command::Add { spec, revision } => {
+            let origin = parse_origin(&spec, &revision.into())?;
+            let added = installer(project)?.add(&origin, &mut print_event)?;
+            println!("{}", render::added(&added));
+            print_summary(&added.report);
+        }
+        Command::Remove { name } => {
+            installer(project)?.remove(&name, &mut print_event)?;
+            println!("Removed {name}");
+        }
+        Command::Update => {
+            print_summary(&installer(project)?.install(Mode::Update, &mut print_event)?);
+        }
+        Command::Tree { json } => {
+            let roots = tree(&read_lock(&project)?);
+            match json {
+                true => println!("{}", render::tree_json(&roots)),
+                false => print!("{}", render::tree_text(&roots)),
+            }
+        }
+        Command::Why { name, json } => {
+            let paths = why(&read_lock(&project)?, &name)
+                .ok_or_else(|| InstallError::NotInstalled(name.clone()))?;
+            match json {
+                true => println!("{}", render::why_json(&name, &paths)),
+                false => print!("{}", render::why_text(&name, &paths)),
+            }
         }
     }
+    Ok(())
 }
 
 fn main() -> ExitCode {

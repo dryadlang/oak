@@ -9,14 +9,16 @@ repository.workspace = true
 [dependencies]
 oak-link = { path = "../oak-link" }
 oak-resolve = { path = "../oak-resolve" }
-oak-source = { path = "../oak-source" }
 oak-spec = { path = "../oak-spec" }
+oak-source = { path = "../oak-source" }
 oak-store = { path = "../oak-store" }
 oak-tree = { path = "../oak-tree" }
 semver.workspace = true
 thiserror.workspace = true
+toml_edit.workspace = true
 
 [dev-dependencies]
+oak-spec = { path = "../oak-spec" }
 oak-source = { path = "../oak-source" }
 oak-store = { path = "../oak-store" }
 oak-tree = { path = "../oak-tree" }

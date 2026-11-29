@@ -8,11 +8,13 @@ use std::path::{Path, PathBuf};
 
 use oak_resolve::{Candidate, Metadata, Provider, ProviderError};
 use oak_source::{GitOptions, GitSource, SourceError};
-use oak_spec::{Dependency, LockedSource, Manifest, ManifestError, PackageName, Source, TreeHash};
+use oak_spec::{
+    Dependency, LockedSource, Manifest, ManifestError, PackageName, Selector, Source, TreeHash,
+};
 use oak_store::{Store, StoreError};
-use semver::Version;
+use semver::{Version, VersionReq};
 
-use crate::Project;
+use crate::{Origin, Project};
 
 /// Why a package could not be looked at.
 #[derive(Debug, thiserror::Error)]
@@ -51,6 +53,14 @@ pub enum ProviderFailure {
         /// The version it declares.
         found: Version,
     },
+    /// A repository has no version tags to choose from.
+    #[error(
+        "{url} has no version tags (like v1.0.0): choose a revision with --tag, --branch or --rev"
+    )]
+    NoVersions {
+        /// The repository.
+        url: String,
+    },
     /// A package other than the project depends on a local directory.
     #[error("{package} depends on {dependency} by path: only the project itself may use path dependencies")]
     TransitivePath {
@@ -73,6 +83,17 @@ pub enum ProviderFailure {
     /// The store failed.
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+/// A package found for `oak add`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// The name its `oak.toml` declares: the key it is added under.
+    pub name: PackageName,
+    /// The version that was looked at.
+    pub version: Version,
+    /// How to write it in the project's manifest.
+    pub source: Source,
 }
 
 /// Answers the resolver's questions by asking git and reading packages from the
@@ -119,6 +140,52 @@ impl<'a> SourceProvider<'a> {
         Ok(hash)
     }
 
+    /// Looks at a package to learn its name, and what to write in the manifest.
+    ///
+    /// With no selector the newest version tag is taken and the dependency is
+    /// written as a caret range on it. With one, the selector is kept as given.
+    pub fn find(&self, origin: &Origin) -> Result<Found, ProviderFailure> {
+        match origin {
+            Origin::Path(path) => {
+                let manifest = self.read(&LockedSource::Path(path.clone()))?.0;
+                Ok(Found {
+                    name: manifest.package.name,
+                    version: manifest.package.version,
+                    source: Source::Path(path.clone()),
+                })
+            }
+            Origin::Git { url, selector } => {
+                let asked = selector
+                    .clone()
+                    .unwrap_or_else(|| Selector::Version(VersionReq::STAR));
+                let candidates = match self.git_source(url)?.select(&asked) {
+                    Ok(found) => found,
+                    Err(SourceError::NotFound(_)) if selector.is_none() => {
+                        return Err(ProviderFailure::NoVersions { url: url.clone() })
+                    }
+                    Err(error) => return Err(error.into()),
+                };
+                let newest = candidates
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| ProviderFailure::NoVersions { url: url.clone() })?;
+                let manifest = self.read(&newest.pin)?.0;
+                let selector = selector.clone().unwrap_or_else(|| {
+                    let version = newest.version.as_ref().unwrap_or(&manifest.package.version);
+                    Selector::Version(caret(version))
+                });
+                Ok(Found {
+                    name: manifest.package.name,
+                    version: manifest.package.version,
+                    source: Source::Git {
+                        url: url.clone(),
+                        selector,
+                    },
+                })
+            }
+        }
+    }
+
     /// The manifest of a candidate, with where it was read from.
     fn read(&self, pin: &LockedSource) -> Result<(Manifest, Option<TreeHash>), ProviderFailure> {
         match pin {
@@ -133,6 +200,11 @@ impl<'a> SourceProvider<'a> {
             }
         }
     }
+}
+
+/// `^major.minor.patch`.
+fn caret(version: &Version) -> VersionReq {
+    VersionReq::parse(&format!("^{version}")).expect("a caret on a valid version is a valid range")
 }
 
 /// Reads and validates `<dir>/oak.toml`.
