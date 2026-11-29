@@ -101,6 +101,12 @@ fn clean_path(path: &str) -> bool {
 }
 
 impl TreeHash {
+    /// The 64 lowercase hex digits, without the `sha256:` prefix. Used as a
+    /// directory name by the store.
+    pub fn hex(&self) -> String {
+        hex(&self.0)
+    }
+
     /// Hashes `entries`, in any order.
     pub fn compute(entries: &[TreeEntry]) -> Result<Self, HashError> {
         if let Some(entry) = entries.iter().find(|e| !clean_path(&e.path)) {
@@ -205,6 +211,13 @@ mod tests {
         let text = hash.to_string();
         assert!(text.starts_with("sha256:") && text.len() == 71);
         assert_eq!(text.parse::<TreeHash>(), Ok(hash));
+    }
+
+    #[test]
+    fn hex_is_the_checksum_without_its_prefix() {
+        let hash = TreeHash::compute(&[entry("a", false, "x")]).unwrap();
+        assert_eq!(format!("sha256:{}", hash.hex()), hash.to_string());
+        assert_eq!(hash.hex().len(), 64);
     }
 
     #[test]
