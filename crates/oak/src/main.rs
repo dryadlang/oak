@@ -1,5 +1,6 @@
 //! The `oak` command.
 
+mod config;
 mod render;
 mod ui;
 
@@ -11,8 +12,10 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand};
 use oak_core::{
     default_package_name, init, parse_origin, read_lock, tree, why, InstallError, Installer, Mode,
-    Project, Report, SelectorFlags,
+    Origin, Project, Report, SelectorFlags,
 };
+use oak_registry::Registry;
+use oak_source::GitOptions;
 use oak_spec::PackageName;
 use oak_store::Store;
 use ui::{ColorChoice, Output};
@@ -82,12 +85,21 @@ enum Command {
     },
     /// Add a dependency and install it.
     ///
-    /// SPEC is github:owner/repo@RANGE (also gitlab: and codeberg:), a git
-    /// URL, or a local directory (starting with ./, ../ or /). Without a
-    /// revision the newest version tag is used.
+    /// SPEC is a package name (@acme/math, geom), github:owner/repo@RANGE
+    /// (also gitlab: and codeberg:), a git URL, or a local directory (starting
+    /// with ./, ../ or /). Without a revision the newest version tag is used.
+    ///
+    /// A name is looked up in a registry, which is chosen by --registry, then
+    /// the OAK_REGISTRY environment variable, then `registry = "URL"` in
+    /// config.toml in the Oak home (OAK_HOME, or ~/.oak). The registry is only
+    /// used here: what is written to oak.toml is the package's repository, so
+    /// installing never needs it.
     Add {
         /// What to add.
         spec: String,
+        /// The registry to look a package name up in.
+        #[arg(long, value_name = "URL")]
+        registry: Option<String>,
         #[command(flatten)]
         revision: Revision,
     },
@@ -116,6 +128,19 @@ enum Command {
 
 fn installer(project: Project) -> Result<Installer, Box<dyn Error>> {
     Ok(Installer::new(project, Store::open_default()?))
+}
+
+/// The registry package names are looked up in, if one is configured.
+fn registry(flag: Option<String>) -> Result<Option<Box<dyn Registry>>, Box<dyn Error>> {
+    let home = Store::default_root()?;
+    let file = config::load(&home)?.registry;
+    let chosen = config::choose_registry(flag, std::env::var("OAK_REGISTRY").ok(), file);
+    let Some((location, setting)) = chosen else {
+        return Ok(None);
+    };
+    let registry = oak_registry::open(&location, &home, GitOptions::default())
+        .map_err(|error| format!("{}: {error}", setting.label()))?;
+    Ok(Some(registry))
 }
 
 fn print_summary(report: &Report, output: &Output) {
@@ -152,9 +177,18 @@ fn run(cli: Cli, output: &Output) -> Result<(), Box<dyn Error>> {
                 output.track(io::stdout(), |on_event| installer.install(mode, on_event))?;
             print_summary(&report, output);
         }
-        Command::Add { spec, revision } => {
+        Command::Add {
+            spec,
+            registry: registry_flag,
+            revision,
+        } => {
             let origin = parse_origin(&spec, &revision.into())?;
-            let installer = installer(project)?;
+            let mut installer = installer(project)?;
+            if matches!(origin, Origin::Name { .. }) {
+                if let Some(registry) = registry(registry_flag)? {
+                    installer = installer.with_registry(registry);
+                }
+            }
             let added = output.track(io::stdout(), |on_event| installer.add(&origin, on_event))?;
             println!("{}", render::added(&added, theme));
             print_summary(&added.report, output);

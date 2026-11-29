@@ -249,12 +249,16 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "oak-core",
+ "oak-registry",
+ "oak-source",
  "oak-spec",
  "oak-store",
  "semver",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",
+ "toml",
 ]
 
 [[package]]
@@ -262,6 +266,7 @@ name = "oak-core"
 version = "0.1.0"
 dependencies = [
  "oak-link",
+ "oak-registry",
  "oak-resolve",
  "oak-source",
  "oak-spec",
@@ -283,6 +288,17 @@ dependencies = [
  "tempfile",
  "thiserror",
  "toml",
+]
+
+[[package]]
+name = "oak-registry"
+version = "0.1.0"
+dependencies = [
+ "oak-source",
+ "oak-spec",
+ "sha2",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

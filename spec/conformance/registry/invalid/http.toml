@@ -1,0 +1,2 @@
+# error: registry-bad-url
+repository = "http://example.com/acme/math"

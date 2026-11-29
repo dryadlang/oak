@@ -10,6 +10,7 @@ pub mod error;
 pub mod lockfile;
 pub mod manifest;
 pub mod name;
+pub mod registry;
 pub mod tree_hash;
 
 pub use dependency::{
@@ -19,4 +20,7 @@ pub use error::{DependencyError, ManifestError};
 pub use lockfile::{LockedPackage, LockedSource, Lockfile, LockfileError};
 pub use manifest::{Manifest, Package, PackageKind};
 pub use name::{NameError, PackageName};
+pub use registry::{
+    registry_entry_path, RegistryEntry, RegistryFormatError, RegistryRoot, REGISTRY_FORMAT_VERSION,
+};
 pub use tree_hash::{FileDigest, HashError, TreeEntry, TreeHash};

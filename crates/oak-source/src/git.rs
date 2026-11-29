@@ -45,6 +45,61 @@ impl Default for GitOptions {
     }
 }
 
+impl GitOptions {
+    fn command(&self, cwd: Option<&Path>) -> Command {
+        let mut command = Command::new(&self.program);
+        command
+            .stdin(Stdio::null())
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_ALLOW_PROTOCOL", &self.allowed_protocols)
+            .env("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
+            .env("GIT_HTTP_LOW_SPEED_TIME", "30")
+            .env("GIT_CONFIG_COUNT", self.config.len().to_string());
+        if std::env::var_os("GIT_SSH_COMMAND").is_none() {
+            command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+        }
+        for (index, (key, value)) in self.config.iter().enumerate() {
+            command.env(format!("GIT_CONFIG_KEY_{index}"), key);
+            command.env(format!("GIT_CONFIG_VALUE_{index}"), value);
+        }
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
+        }
+        command
+    }
+
+    /// Runs git with these options (the safety rules in the module
+    /// documentation) and returns its standard output. Anything that comes from
+    /// outside must already be validated and placed after `--`.
+    pub fn run(
+        &self,
+        operation: &'static str,
+        cwd: Option<&Path>,
+        args: &[&str],
+    ) -> Result<String, SourceError> {
+        let output = self
+            .command(cwd)
+            .args(args)
+            .output()
+            .map_err(|error| match error.kind() {
+                ErrorKind::NotFound => {
+                    SourceError::GitNotFound(self.program.to_string_lossy().into_owned())
+                }
+                _ => SourceError::Io {
+                    path: self.program.clone().into(),
+                    source: error,
+                },
+            })?;
+        match output.status.success() {
+            true => Ok(String::from_utf8_lossy(&output.stdout).into_owned()),
+            false => Err(SourceError::GitFailed {
+                operation,
+                stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            }),
+        }
+    }
+}
+
 /// A tag that names a version (`v1.2.3`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionTag {
@@ -99,28 +154,6 @@ impl GitSource {
         }
     }
 
-    fn command(&self, cwd: Option<&Path>) -> Command {
-        let mut command = Command::new(&self.options.program);
-        command
-            .stdin(Stdio::null())
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_ALLOW_PROTOCOL", &self.options.allowed_protocols)
-            .env("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
-            .env("GIT_HTTP_LOW_SPEED_TIME", "30")
-            .env("GIT_CONFIG_COUNT", self.options.config.len().to_string());
-        if std::env::var_os("GIT_SSH_COMMAND").is_none() {
-            command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
-        }
-        for (index, (key, value)) in self.options.config.iter().enumerate() {
-            command.env(format!("GIT_CONFIG_KEY_{index}"), key);
-            command.env(format!("GIT_CONFIG_VALUE_{index}"), value);
-        }
-        if let Some(cwd) = cwd {
-            command.current_dir(cwd);
-        }
-        command
-    }
-
     /// Runs git and returns its standard output.
     fn git(
         &self,
@@ -128,26 +161,7 @@ impl GitSource {
         cwd: Option<&Path>,
         args: &[&str],
     ) -> Result<String, SourceError> {
-        let output = self
-            .command(cwd)
-            .args(args)
-            .output()
-            .map_err(|error| match error.kind() {
-                ErrorKind::NotFound => {
-                    SourceError::GitNotFound(self.options.program.to_string_lossy().into_owned())
-                }
-                _ => SourceError::Io {
-                    path: self.options.program.clone().into(),
-                    source: error,
-                },
-            })?;
-        match output.status.success() {
-            true => Ok(String::from_utf8_lossy(&output.stdout).into_owned()),
-            false => Err(SourceError::GitFailed {
-                operation,
-                stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-            }),
-        }
+        self.options.run(operation, cwd, args)
     }
 
     /// `ls-remote` output as `ref name -> commit`, with peeled (`^{}`) entries

@@ -333,3 +333,74 @@ fn errors_are_painted_only_when_asked_and_stay_one_stream() {
     );
     assert!(stdout(&output).is_empty());
 }
+
+#[test]
+fn a_name_needs_a_registry_and_says_how_to_set_one() {
+    let fixture = Fixture::new();
+    let output = fixture.oak(&["add", "@acme/math"]);
+    assert_eq!(output.status.code(), Some(1));
+    let message = stderr(&output);
+    assert!(
+        message.starts_with("error: no registry is configured"),
+        "{message}"
+    );
+    assert!(message.contains("github:owner/repo"), "{message}");
+}
+
+#[test]
+fn the_registry_setting_is_checked_and_named_in_errors() {
+    let fixture = Fixture::new();
+    let cases: [(&[&str], Option<&str>, &str); 4] = [
+        (
+            &["add", "geom", "--registry", "nonsense"],
+            None,
+            "error: --registry: invalid registry",
+        ),
+        (
+            &["add", "geom"],
+            Some("sparse+https://x.test/i"),
+            "error: OAK_REGISTRY: registry",
+        ),
+        (
+            &["add", "geom", "--registry", "x"],
+            Some("nonsense"),
+            "error: --registry: invalid registry",
+        ),
+        (
+            &["add", "geom", "--registry="],
+            None,
+            "error: no registry is configured",
+        ),
+    ];
+    for (args, environment, expected) in cases {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_oak"));
+        command
+            .args(args)
+            .env("OAK_HOME", fixture.dir.path().join("home"))
+            .current_dir(fixture.project());
+        if let Some(value) = environment {
+            command.env("OAK_REGISTRY", value);
+        }
+        let message = String::from_utf8_lossy(&command.output().unwrap().stderr).into_owned();
+        assert!(message.starts_with(expected), "{args:?}: {message}");
+    }
+    // The manifest was never touched.
+    assert!(!fs::read_to_string(fixture.project().join("oak.toml"))
+        .unwrap()
+        .contains("geom"));
+}
+
+#[test]
+fn a_broken_config_file_is_an_error_only_when_a_name_is_added() {
+    let fixture = Fixture::new();
+    let home = fixture.dir.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("config.toml"), "registry = 5\n").unwrap();
+    let message = stderr(&fixture.oak(&["add", "geom"]));
+    assert!(
+        message.starts_with("error: ") && message.contains("config.toml"),
+        "{message}"
+    );
+    // Paths, and installing, do not read it.
+    assert_eq!(fixture.oak(&["install"]).status.code(), Some(0));
+}

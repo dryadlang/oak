@@ -39,6 +39,7 @@ Adds a dependency to `oak.toml` and installs it.
 | `github:owner/repo`, `gitlab:…`, `codeberg:…` | A repository on a known host |
 | `github:owner/repo@^1.2` | The same, with a version range |
 | `https://…`, `ssh://…`, `user@host:path` | Any git repository |
+| `@acme/math`, `geom`, `@acme/math@^1` | A package name, looked up in the [registry](registry.md) |
 | `./dir`, `../dir`, `/dir` | A local directory (relative to the project) |
 
 - The name it is added under is the one in the package's own `oak.toml`.
@@ -52,6 +53,13 @@ Adds a dependency to `oak.toml` and installs it.
   spacing of the line stay.
 - If the installation fails (a conflict, an unreachable repository) `oak.toml`
   is put back as it was.
+
+- A package added by name is looked up once, in the registry chosen by
+  `--registry URL`, else the `OAK_REGISTRY` environment variable, else
+  `registry = "URL"` in `config.toml` in the Oak home. What is written to
+  `oak.toml` is the package's repository, never the registry, so `oak install`
+  does not need it. The repository must call the package by the name it is
+  listed under. See [registry.md](registry.md).
 
 Only the entry is edited: the rest of `oak.toml`, comments included, is left as
 written.

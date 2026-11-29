@@ -4,6 +4,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use oak_link::{CopyLinker, LinkEntry, Linker};
+use oak_registry::Registry;
 use oak_resolve::{resolve, Options};
 use oak_source::{GitOptions, GitSource};
 use oak_spec::{LockedPackage, LockedSource, Lockfile, Manifest, PackageName, TreeHash};
@@ -46,6 +47,7 @@ pub struct Installer {
     pub(crate) project: Project,
     pub(crate) store: Store,
     pub(crate) git: GitOptions,
+    pub(crate) registry: Option<Box<dyn Registry>>,
     linker: Box<dyn Linker>,
 }
 
@@ -82,6 +84,7 @@ impl Installer {
             project,
             store,
             git: GitOptions::default(),
+            registry: None,
             linker: Box::new(CopyLinker),
         }
     }
@@ -90,6 +93,14 @@ impl Installer {
     #[must_use]
     pub fn with_git_options(mut self, options: GitOptions) -> Self {
         self.git = options;
+        self
+    }
+
+    /// Looks package names up in `registry` when a dependency is added by name.
+    /// Installing never consults it.
+    #[must_use]
+    pub fn with_registry(mut self, registry: Box<dyn Registry>) -> Self {
+        self.registry = Some(registry);
         self
     }
 

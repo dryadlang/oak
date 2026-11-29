@@ -1,0 +1,2 @@
+# error: registry-bad-url
+repository = "-oProxyCommand=x@h:p"

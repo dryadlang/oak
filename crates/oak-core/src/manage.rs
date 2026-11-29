@@ -9,7 +9,10 @@ use oak_spec::{Lockfile, PackageName};
 use semver::Version;
 
 use crate::edit::{self, new_manifest};
-use crate::{Event, InstallError, Installer, Mode, Origin, Project, Report, SourceProvider};
+use crate::{
+    Event, InstallError, Installer, Mode, Origin, Place, Project, ProviderFailure, Report,
+    SourceProvider,
+};
 
 /// What `oak add` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,14 +93,60 @@ impl Installer {
         })
     }
 
+    /// Where the package an `Origin` names is, and the name it must turn out to
+    /// have. Only a name needs the registry.
+    fn place_of(
+        &self,
+        origin: &Origin,
+        on_event: &mut dyn FnMut(Event),
+    ) -> Result<(Place, Option<PackageName>), InstallError> {
+        let (name, selector) = match origin {
+            Origin::Place(place) => return Ok((place.clone(), None)),
+            Origin::Name { name, selector } => (name, selector),
+        };
+        let registry = self
+            .registry
+            .as_ref()
+            .ok_or_else(|| InstallError::NoRegistry(name.clone()))?;
+        on_event(Event::LookingUp { name: name.clone() });
+        let lookup = registry.lookup(name)?;
+        if let Some(message) = lookup.warning {
+            on_event(Event::Warning { message });
+        }
+        let entry = lookup
+            .entry
+            .ok_or_else(|| InstallError::NotInRegistry(name.clone()))?;
+        let place = Place::Git {
+            url: entry.repository,
+            selector: selector.clone(),
+        };
+        Ok((place, Some(name.clone())))
+    }
+
     /// Adds a dependency to `oak.toml` and installs it.
+    ///
+    /// A package added by name is looked up in the registry once, and what is
+    /// written to `oak.toml` is its repository: installing never needs the
+    /// registry. The repository has to call the package by the name it was
+    /// listed under.
     pub fn add(
         &self,
         origin: &Origin,
         on_event: &mut dyn FnMut(Event),
     ) -> Result<Added, InstallError> {
         let original = self.manifest_text()?;
-        let found = SourceProvider::new(&self.project, &self.store, &self.git).find(origin)?;
+        let (place, listed_as) = self.place_of(origin, on_event)?;
+        let found = SourceProvider::new(&self.project, &self.store, &self.git).find(&place)?;
+        if let (Some(expected), Place::Git { url, .. }) = (listed_as, &place) {
+            if found.name != expected {
+                return Err(ProviderFailure::NameMismatch {
+                    what: url.clone(),
+                    expected,
+                    found: found.name,
+                }
+                .into());
+            }
+        }
         let (text, replaced) = edit::add_dependency(&original, &found.name, &found.source)?;
         let report = self.change_manifest(&original, &text, on_event)?;
         Ok(Added {

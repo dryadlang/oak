@@ -78,7 +78,8 @@ A Cargo workspace:
 |-------|----------------|---------------|
 | `oak-spec` | Types and parsing for manifest, lockfile, names, versions; validation | no |
 | `oak-resolve` | Dependency graph, semver solving, conflict reports | no (reads through a `Source` trait) |
-| `oak-source` | `Source` implementations: git, path. Registry later | yes |
+| `oak-source` | `Source` implementations: git, path | yes |
+| `oak-registry` | Finding a repository by package name: the `Registry` trait and the git index | yes |
 | `oak-store` | Content-addressed cache, tree hashing | yes |
 | `oak-link` | `Linker` implementations: copy (default), hard link from the store | yes |
 | `oak-core` | Orchestrates fetch, resolve, lock, link into operations that emit events | yes |

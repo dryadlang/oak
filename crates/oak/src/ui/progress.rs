@@ -63,6 +63,13 @@ impl Progress {
                 lines: Vec::new(),
                 status: Update::Phase("Resolving dependencies".to_owned()),
             },
+            Event::LookingUp { name } => Step {
+                lines: Vec::new(),
+                status: Update::Phase(format!("Looking up {name} in the registry")),
+            },
+            Event::Warning { message } => {
+                self.line(format!("{} {message}", theme.error("warning:")))
+            }
             Event::LockWritten => Step {
                 lines: vec!["Wrote oak.lock".to_owned()],
                 status: Update::Clear,
@@ -134,12 +141,16 @@ mod tests {
                 version: "1.0.0".parse().unwrap(),
             },
             Event::Removed { name: name("old") },
+            Event::LookingUp { name: name("@a/b") },
+            Event::Warning {
+                message: "the registry is stale".into(),
+            },
         ]
     }
 
     #[test]
     fn without_colour_the_lines_are_the_documented_plain_output() {
-        let expected: [&[&str]; 9] = [
+        let expected: [&[&str]; 11] = [
             &[],
             &["Wrote oak.lock"],
             &[],
@@ -149,6 +160,8 @@ mod tests {
             &[],
             &["  + a 1.0.0"],
             &["  - old"],
+            &[],
+            &["warning: the registry is stale"],
         ];
         for (event, expected) in events().iter().zip(expected) {
             assert_eq!(lines(event, Theme::new(false)), expected, "{event:?}");
@@ -165,6 +178,10 @@ mod tests {
         );
         assert_eq!(lines(&all[7], theme), ["  \x1b[36m+\x1b[0m a 1.0.0"]);
         assert_eq!(lines(&all[8], theme), ["  \x1b[2m-\x1b[0m old"]);
+        assert_eq!(
+            lines(&all[10], theme),
+            ["\x1b[1;31mwarning:\x1b[0m the registry is stale"]
+        );
         assert_eq!(
             lines(&all[5], theme),
             ["  \x1b[2mrepaired\x1b[0m a in the store"]
@@ -186,6 +203,11 @@ mod tests {
         );
         assert_eq!(status(&all[6]), Update::Set("Linking packages".into()));
         assert_eq!(status(&all[1]), Update::Clear);
+        assert_eq!(
+            status(&all[9]),
+            Update::Phase("Looking up @a/b in the registry".into())
+        );
+        assert_eq!(status(&all[10]), Update::Keep);
         for index in [3, 4, 5, 7, 8] {
             assert_eq!(status(&all[index]), Update::Keep, "{:?}", all[index]);
         }

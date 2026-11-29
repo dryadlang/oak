@@ -29,4 +29,4 @@ pub use install::{Installer, Mode, Report};
 pub use manage::{init, read_lock, Added};
 pub use project::Project;
 pub use provider::{Found, ProviderFailure, SourceProvider};
-pub use spec::{parse_origin, Origin, SelectorFlags, SpecError};
+pub use spec::{parse_origin, Origin, Place, SelectorFlags, SpecError};

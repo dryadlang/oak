@@ -1,0 +1,2 @@
+# error: registry-syntax
+repository = ["https://github.com/acme/math"]

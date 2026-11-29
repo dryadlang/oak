@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 oak-link = { path = "../oak-link" }
+oak-registry = { path = "../oak-registry" }
 oak-resolve = { path = "../oak-resolve" }
 oak-spec = { path = "../oak-spec" }
 oak-source = { path = "../oak-source" }

@@ -14,7 +14,7 @@ use oak_spec::{
 use oak_store::{Store, StoreError};
 use semver::{Version, VersionReq};
 
-use crate::{Origin, Project};
+use crate::{Place, Project};
 
 /// Why a package could not be looked at.
 #[derive(Debug, thiserror::Error)]
@@ -144,9 +144,9 @@ impl<'a> SourceProvider<'a> {
     ///
     /// With no selector the newest version tag is taken and the dependency is
     /// written as a caret range on it. With one, the selector is kept as given.
-    pub fn find(&self, origin: &Origin) -> Result<Found, ProviderFailure> {
-        match origin {
-            Origin::Path(path) => {
+    pub fn find(&self, place: &Place) -> Result<Found, ProviderFailure> {
+        match place {
+            Place::Path(path) => {
                 let manifest = self.read(&LockedSource::Path(path.clone()))?.0;
                 Ok(Found {
                     name: manifest.package.name,
@@ -154,7 +154,7 @@ impl<'a> SourceProvider<'a> {
                     source: Source::Path(path.clone()),
                 })
             }
-            Origin::Git { url, selector } => {
+            Place::Git { url, selector } => {
                 let asked = selector
                     .clone()
                     .unwrap_or_else(|| Selector::Version(VersionReq::STAR));

@@ -8,7 +8,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use oak_spec::{FileDigest, Lockfile, Manifest, TreeEntry, TreeHash};
+use oak_spec::{FileDigest, Lockfile, Manifest, RegistryEntry, RegistryRoot, TreeEntry, TreeHash};
 
 fn suite_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/conformance")
@@ -31,18 +31,33 @@ fn files_in(format: &str, kind: &str) -> Vec<(PathBuf, String)> {
 /// Parses `text`, returning the error code if it is rejected.
 type Parse = fn(&str) -> Result<(), &'static str>;
 
-const FORMATS: &[(&str, Parse)] = &[
-    ("manifest", |text| {
-        Manifest::parse(text).map(drop).map_err(|e| e.code())
-    }),
-    ("lockfile", |text| {
-        Lockfile::parse(text).map(drop).map_err(|e| e.code())
-    }),
+/// A format, how to parse it, and how many invalid examples the suite must have.
+const FORMATS: &[(&str, Parse, usize)] = &[
+    (
+        "manifest",
+        |text| Manifest::parse(text).map(drop).map_err(|e| e.code()),
+        10,
+    ),
+    (
+        "lockfile",
+        |text| Lockfile::parse(text).map(drop).map_err(|e| e.code()),
+        10,
+    ),
+    (
+        "registry",
+        |text| RegistryEntry::parse(text).map(drop).map_err(|e| e.code()),
+        10,
+    ),
+    (
+        "registry-root",
+        |text| RegistryRoot::parse(text).map(drop).map_err(|e| e.code()),
+        4,
+    ),
 ];
 
 #[test]
 fn valid_files_parse() {
-    for (format, parse) in FORMATS {
+    for (format, parse, _) in FORMATS {
         let files = files_in(format, "valid");
         assert!(!files.is_empty(), "{format}");
         for (path, text) in files {
@@ -53,9 +68,9 @@ fn valid_files_parse() {
 
 #[test]
 fn invalid_files_fail_with_their_declared_code() {
-    for (format, parse) in FORMATS {
+    for (format, parse, minimum) in FORMATS {
         let files = files_in(format, "invalid");
-        assert!(files.len() > 10, "{format}");
+        assert!(files.len() >= *minimum, "{format}");
         for (path, text) in files {
             let expected = text
                 .lines()
