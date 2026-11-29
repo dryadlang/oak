@@ -566,6 +566,10 @@ fn a_resolution_becomes_a_valid_lockfile() {
         .unwrap()
         .into_lockfile()
         .unwrap();
+    assert_eq!(
+        lockfile.requires[&name("a")],
+        "^1 from https://example.test/a"
+    );
     let text = lockfile.to_toml();
     assert_eq!(Lockfile::parse(&text).unwrap(), lockfile);
     assert_eq!(lockfile.packages.len(), 2);

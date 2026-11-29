@@ -3,7 +3,8 @@
 Package manager for the [Dryad](https://github.com/dryadlang/source) language.
 Oak reads git repositories and installs library packages into your project.
 
-Status: design phase. See [docs/design.md](docs/design.md) for the plan.
+Status: `oak install` works. See [docs/design.md](docs/design.md) for the plan and
+[docs/install.md](docs/install.md) for how installation behaves.
 
 ```toml
 # oak.toml
@@ -16,4 +17,9 @@ type = "library"
 "@acme/math" = { git = "https://github.com/acme/math", version = "^1.0" }
 ```
 
-Planned: `oak init`, `oak add`, `oak install`, `oak update`, `oak tree`.
+```sh
+oak install            # resolve, fetch, lock and link into dryad_modules/
+oak install --locked   # CI: never change oak.lock
+```
+
+Planned: `oak init`, `oak add`, `oak remove`, `oak update`, `oak tree`, `oak why`.

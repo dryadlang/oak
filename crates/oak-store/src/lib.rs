@@ -168,7 +168,7 @@ impl Store {
     fn insert(&self, tree: &Path, hash: &TreeHash) -> Result<(), StoreError> {
         let target = self.entry_path(hash);
         match fs::rename(tree, &target) {
-            Ok(()) => set_read_only(&target),
+            Ok(()) => oak_tree::make_read_only(&target).map_err(StoreError::from),
             // Someone else stored the same content first: that is the same entry.
             Err(_) if self.contains(hash) => Ok(()),
             Err(source) => Err(StoreError::Io {
@@ -217,56 +217,10 @@ impl Store {
         if !path.is_dir() {
             return Ok(false);
         }
-        set_writable(&path)?;
+        oak_tree::make_writable(&path)?;
         fs::remove_dir_all(&path).map_err(io_error(&path))?;
         Ok(true)
     }
-}
-
-/// `root` and everything below it, parents before their children.
-fn paths_below(root: &Path) -> Result<Vec<PathBuf>, StoreError> {
-    let mut all = vec![root.to_owned()];
-    let mut next = 0;
-    while let Some(dir) = all.get(next).cloned() {
-        next += 1;
-        if !dir.is_dir() {
-            continue;
-        }
-        for entry in fs::read_dir(&dir).map_err(io_error(&dir))? {
-            all.push(entry.map_err(io_error(&dir))?.path());
-        }
-    }
-    Ok(all)
-}
-
-#[cfg(unix)]
-fn change_mode(path: &Path, change: impl Fn(u32) -> u32) -> Result<(), StoreError> {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = fs::symlink_metadata(path)
-        .map_err(io_error(path))?
-        .permissions()
-        .mode();
-    fs::set_permissions(path, fs::Permissions::from_mode(change(mode))).map_err(io_error(path))
-}
-
-#[cfg(not(unix))]
-fn change_mode(_: &Path, _: impl Fn(u32) -> u32) -> Result<(), StoreError> {
-    Ok(())
-}
-
-/// Removes write permission from the whole entry, so an installed package
-/// cannot be changed by accident.
-fn set_read_only(root: &Path) -> Result<(), StoreError> {
-    paths_below(root)?
-        .iter()
-        .try_for_each(|path| change_mode(path, |mode| mode & !0o222))
-}
-
-/// Gives the owner write permission back, so the entry can be deleted.
-fn set_writable(root: &Path) -> Result<(), StoreError> {
-    paths_below(root)?
-        .iter()
-        .try_for_each(|path| change_mode(path, |mode| mode | 0o200))
 }
 
 #[cfg(test)]
