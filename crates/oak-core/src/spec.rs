@@ -6,6 +6,7 @@
 //! | `github:owner/repo` (also `gitlab:`, `codeberg:`) | A repository on a known host |
 //! | `github:owner/repo@^1.2` | The same, with a version range |
 //! | `https://…`, `ssh://…`, `user@host:path` | Any git repository |
+//! | `@acme/math`, `geom`, `@acme/math@^1` | A package name, looked up in the registry |
 //! | `./dir`, `../dir`, `/dir` | A local directory |
 //!
 //! The revision comes from the range after `@` (shorthand only) or from one of
@@ -14,13 +15,14 @@
 use std::path::PathBuf;
 
 use oak_spec::{
-    is_valid_git_url, is_valid_ref_name, is_valid_rev, shorthand_url, DependencyError, Selector,
+    is_valid_git_url, is_valid_ref_name, is_valid_rev, shorthand_url, DependencyError, PackageName,
+    Selector,
 };
 use semver::VersionReq;
 
-/// Where a package to add lives.
+/// Where a package is: somewhere that can be looked at without asking anyone.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Origin {
+pub enum Place {
     /// A git repository. `selector` is `None` for "the newest version".
     Git {
         /// The repository URL.
@@ -30,6 +32,20 @@ pub enum Origin {
     },
     /// A local directory, as typed.
     Path(PathBuf),
+}
+
+/// What the user typed after `oak add`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Origin {
+    /// A repository or a directory.
+    Place(Place),
+    /// A package known by name, to be looked up in the registry.
+    Name {
+        /// The package.
+        name: PackageName,
+        /// Which revision, if the user said.
+        selector: Option<Selector>,
+    },
 }
 
 /// The revision flags of `oak add`. At most one may be set.
@@ -74,12 +90,18 @@ pub enum SpecError {
     /// A shorthand that does not parse.
     #[error("{0}")]
     Shorthand(DependencyError),
+    /// Something that is not a package name, and not any other form either.
+    #[error(
+        "{0:?} is not a package name, a git URL, a host shorthand (github:owner/repo) or a path"
+    )]
+    NotAName(String),
 }
 
 enum Form<'a> {
     Path(&'a str),
     Url(&'a str),
     Shorthand(&'a str),
+    Name(&'a str),
 }
 
 fn is_scp_like(text: &str) -> bool {
@@ -92,10 +114,16 @@ fn classify(spec: &str) -> Form<'_> {
         || ["./", "../", "/"]
             .iter()
             .any(|prefix| spec.starts_with(prefix));
-    match (is_path, spec.contains("://") || is_scp_like(spec)) {
-        (true, _) => Form::Path(spec),
-        (false, true) => Form::Url(spec),
-        (false, false) => Form::Shorthand(spec),
+    // A package name never contains `:`, a host shorthand always does.
+    match (
+        is_path,
+        spec.contains("://") || is_scp_like(spec),
+        spec.contains(':'),
+    ) {
+        (true, _, _) => Form::Path(spec),
+        (false, true, _) => Form::Url(spec),
+        (false, false, true) => Form::Shorthand(spec),
+        (false, false, false) => Form::Name(spec),
     }
 }
 
@@ -151,33 +179,57 @@ fn selector_for(kind: &'static str, value: &str) -> Result<Selector, SpecError> 
     }
 }
 
+/// `text` split at the first `@` at or after byte `from`: what comes before and
+/// the range after it.
+fn split_range(text: &str, from: usize) -> (&str, Option<&str>) {
+    match text.get(from..).and_then(|rest| rest.find('@')) {
+        Some(at) => (&text[..from + at], Some(&text[from + at + 1..])),
+        None => (text, None),
+    }
+}
+
+/// The revision from a `@range` in the spec and from flags: at most one.
+fn combine(
+    text: &str,
+    range: Option<&str>,
+    flagged: Option<Selector>,
+) -> Result<Option<Selector>, SpecError> {
+    match (range, flagged) {
+        (Some(_), Some(_)) => Err(SpecError::SelectorTwice(text.to_owned())),
+        (Some(range), None) => Ok(Some(selector_for("version", range)?)),
+        (None, flagged) => Ok(flagged),
+    }
+}
+
 /// Understands `spec` and the revision `flags`.
 pub fn parse_origin(spec: &str, flags: &SelectorFlags) -> Result<Origin, SpecError> {
     let flagged = flags.selector()?;
     match classify(spec) {
         Form::Path(path) => match flags.first_set() {
             Some(kind) => Err(SpecError::SelectorOnPath(kind)),
-            None => Ok(Origin::Path(PathBuf::from(path))),
+            None => Ok(Origin::Place(Place::Path(PathBuf::from(path)))),
         },
         Form::Url(url) => match is_valid_git_url(url) {
-            true => Ok(Origin::Git {
+            true => Ok(Origin::Place(Place::Git {
                 url: url.to_owned(),
                 selector: flagged,
-            }),
+            })),
             false => Err(SpecError::BadUrl(url.to_owned())),
         },
         Form::Shorthand(text) => {
-            let (repo, range) = match text.split_once('@') {
-                Some((repo, range)) => (repo, Some(range)),
-                None => (text, None),
-            };
+            let (repo, range) = split_range(text, 0);
             let url = shorthand_url(repo).map_err(SpecError::Shorthand)?;
-            let selector = match (range, flagged) {
-                (Some(_), Some(_)) => return Err(SpecError::SelectorTwice(text.to_owned())),
-                (Some(range), None) => Some(selector_for("version", range)?),
-                (None, flagged) => flagged,
-            };
-            Ok(Origin::Git { url, selector })
+            let selector = combine(text, range, flagged)?;
+            Ok(Origin::Place(Place::Git { url, selector }))
+        }
+        Form::Name(text) => {
+            // A scope starts with `@`, so the range's `@` is the next one.
+            let (written, range) = split_range(text, 1);
+            let name: PackageName = written
+                .parse()
+                .map_err(|_| SpecError::NotAName(text.to_owned()))?;
+            let selector = combine(text, range, flagged)?;
+            Ok(Origin::Name { name, selector })
         }
     }
 }
@@ -199,8 +251,19 @@ mod tests {
     }
 
     fn git(url: &str, selector: Option<Selector>) -> Origin {
-        Origin::Git {
+        Origin::Place(Place::Git {
             url: url.to_owned(),
+            selector,
+        })
+    }
+
+    fn path(text: &str) -> Origin {
+        Origin::Place(Place::Path(text.into()))
+    }
+
+    fn named(name: &str, selector: Option<Selector>) -> Origin {
+        Origin::Name {
+            name: name.parse().unwrap(),
             selector,
         }
     }
@@ -234,10 +297,14 @@ mod tests {
                 "git@example.com:a/b.git",
                 git("git@example.com:a/b.git", None),
             ),
-            ("./libs/x", Origin::Path("./libs/x".into())),
-            ("../x", Origin::Path("../x".into())),
-            ("/abs/x", Origin::Path("/abs/x".into())),
-            (".", Origin::Path(".".into())),
+            ("./libs/x", path("./libs/x")),
+            ("../x", path("../x")),
+            ("/abs/x", path("/abs/x")),
+            (".", path(".")),
+            ("geom", named("geom", None)),
+            ("@acme/math", named("@acme/math", None)),
+            ("geom@1", named("geom", range("1"))),
+            ("@acme/math@^1.2", named("@acme/math", range("^1.2"))),
         ];
         for (spec, expected) in cases {
             assert_eq!(parse(spec), Ok(expected), "{spec}");
@@ -304,7 +371,22 @@ mod tests {
             parse("bitbucket:a/b"),
             Err(SpecError::Shorthand(_))
         ));
-        assert!(matches!(parse("just-a-word"), Err(SpecError::Shorthand(_))));
+        for text in ["Not A Name", "@acme", "UPPER", "a/b/c", "@/x"] {
+            assert_eq!(
+                parse(text),
+                Err(SpecError::NotAName(text.to_owned())),
+                "{text}"
+            );
+        }
+        assert_eq!(parse("geom@"), Err(SpecError::BadVersionReq(String::new())));
+        assert_eq!(
+            parse_origin("geom@1", &flags("tag", "v1")),
+            Err(SpecError::SelectorTwice("geom@1".into()))
+        );
+        assert_eq!(
+            parse_origin("@acme/math", &flags("tag", "v1")),
+            Ok(named("@acme/math", Some(Selector::Tag("v1".into()))))
+        );
         for (kind, value) in [
             ("version", "nope"),
             ("tag", "-x"),

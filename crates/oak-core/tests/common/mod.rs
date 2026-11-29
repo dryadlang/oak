@@ -81,7 +81,9 @@ impl Remote {
     /// Commits exactly these files (including oak.toml) and tags them.
     pub fn publish_raw(&self, files: &[(&str, &str)], tag: &str) {
         for (path, content) in files {
-            fs::write(self.dir.path().join(path), content).unwrap();
+            let full = self.dir.path().join(path);
+            fs::create_dir_all(full.parent().unwrap()).unwrap();
+            fs::write(full, content).unwrap();
         }
         self.git(&["add", "-A"]);
         self.git(&["commit", "--quiet", "-m", tag]);
@@ -148,7 +150,7 @@ impl World {
         Store::open(self.root.path().join("oak-home")).unwrap()
     }
 
-    pub fn installer(&self) -> Installer {
+    pub fn git_options(&self) -> GitOptions {
         let config = self
             .remotes
             .iter()
@@ -159,12 +161,16 @@ impl World {
                 )
             })
             .collect();
-        let options = GitOptions {
+        GitOptions {
             allowed_protocols: "file".to_owned(),
             config,
             ..GitOptions::default()
-        };
-        Installer::new(Project::new(self.project_dir()), self.store()).with_git_options(options)
+        }
+    }
+
+    pub fn installer(&self) -> Installer {
+        Installer::new(Project::new(self.project_dir()), self.store())
+            .with_git_options(self.git_options())
     }
 
     pub fn install(&self, mode: Mode) -> Result<(Report, Vec<Event>), InstallError> {

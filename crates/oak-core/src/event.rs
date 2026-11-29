@@ -4,6 +4,16 @@ use semver::Version;
 /// Something that happened during an operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
+    /// A package name is being looked up in the registry.
+    LookingUp {
+        /// The package.
+        name: PackageName,
+    },
+    /// Something worth knowing that did not stop the operation.
+    Warning {
+        /// What happened.
+        message: String,
+    },
     /// Dependencies are being resolved (the lockfile is missing or stale, or an
     /// update was asked for).
     Resolving,
