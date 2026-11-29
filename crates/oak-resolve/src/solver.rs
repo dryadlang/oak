@@ -43,7 +43,15 @@ pub fn resolve(
         });
     }
     match solver.solve(state) {
-        Ok(state) => Ok(state.into_resolution()),
+        Ok(state) => {
+            let mut resolution = state.into_resolution();
+            resolution.requires = root
+                .dependencies
+                .iter()
+                .map(|(name, dependency)| (name.clone(), dependency.source.to_string()))
+                .collect();
+            Ok(resolution)
+        }
         Err(Failure::Fatal(error)) => Err(error),
         Err(Failure::Conflict) => {
             let (_, conflict) = solver
@@ -97,7 +105,10 @@ impl State {
                 (name, package)
             })
             .collect();
-        Resolution { packages }
+        Resolution {
+            requires: BTreeMap::new(),
+            packages,
+        }
     }
 
     /// Every requirement on `name`: the ones looked at and the ones waiting.

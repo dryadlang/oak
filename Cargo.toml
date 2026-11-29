@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/oak-spec", "crates/oak-tree", "crates/oak-source", "crates/oak-store", "crates/oak-resolve"]
+members = ["crates/oak-spec", "crates/oak-tree", "crates/oak-source", "crates/oak-store", "crates/oak-resolve", "crates/oak-link", "crates/oak-core", "crates/oak"]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,6 +9,7 @@ license = "MIT"
 repository = "https://github.com/dryadlang/oak"
 
 [workspace.dependencies]
+clap = { version = "4", features = ["derive"] }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"

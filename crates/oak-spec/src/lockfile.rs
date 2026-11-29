@@ -165,6 +165,10 @@ pub struct LockedPackage {
 /// A validated `oak.lock`: one package per name, ordered by name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Lockfile {
+    /// What the project's own manifest asked for, per dependency, as an opaque
+    /// text (the dependency's `Display` form). Comparing it with the manifest
+    /// tells whether the lockfile is still current.
+    pub requires: BTreeMap<PackageName, String>,
     /// The resolved packages.
     pub packages: BTreeMap<PackageName, LockedPackage>,
 }
@@ -173,6 +177,8 @@ pub struct Lockfile {
 #[serde(deny_unknown_fields)]
 struct RawLock {
     version: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    requires: BTreeMap<String, String>,
     #[serde(default, rename = "package", skip_serializing_if = "Vec::is_empty")]
     packages: Vec<RawPackage>,
 }
@@ -254,12 +260,25 @@ impl Lockfile {
                 return Err(LockfileError::DuplicatePackage(label));
             }
         }
-        let lockfile = Self { packages };
+        let requires = raw
+            .requires
+            .into_iter()
+            .map(|(key, text)| Ok((name(&key)?, text)))
+            .collect::<Result<_, LockfileError>>()?;
+        let lockfile = Self { requires, packages };
         lockfile.check_dependencies()?;
         Ok(lockfile)
     }
 
     fn check_dependencies(&self) -> Result<(), LockfileError> {
+        for required in self.requires.keys() {
+            if !self.packages.contains_key(required) {
+                return Err(LockfileError::UnknownDependency {
+                    package: "this project".to_owned(),
+                    dependency: required.to_string(),
+                });
+            }
+        }
         for (package, locked) in &self.packages {
             for dependency in &locked.dependencies {
                 if dependency == package {
@@ -280,6 +299,11 @@ impl Lockfile {
     pub fn to_toml(&self) -> String {
         let raw = RawLock {
             version: FORMAT_VERSION,
+            requires: self
+                .requires
+                .iter()
+                .map(|(name, text)| (name.to_string(), text.clone()))
+                .collect(),
             packages: self
                 .packages
                 .iter()
@@ -348,6 +372,24 @@ mod tests {
             Lockfile::parse(&reversed).unwrap().to_toml(),
             Lockfile::parse(&text).unwrap().to_toml()
         );
+    }
+
+    #[test]
+    fn requires_round_trip_and_must_name_locked_packages() {
+        let with = sample().replacen(
+            "version = 1\n",
+            "version = 1\n\n[requires]\n\"@acme/geom\" = \"^0.3 from https://github.com/acme/geom\"\n",
+            1,
+        );
+        let lockfile = Lockfile::parse(&with).unwrap();
+        assert_eq!(lockfile.requires.len(), 1);
+        let text = lockfile.to_toml();
+        assert!(text.contains("[requires]"), "{text}");
+        assert_eq!(Lockfile::parse(&text).unwrap(), lockfile);
+        let ghost = with.replace("\"@acme/geom\" = \"^0.3", "\"ghost\" = \"^0.3");
+        assert_eq!(code(&ghost), "unknown-dependency");
+        let bad = with.replace("\"@acme/geom\" = \"^0.3", "\"Bad\" = \"^0.3");
+        assert_eq!(code(&bad), "invalid-name");
     }
 
     #[test]

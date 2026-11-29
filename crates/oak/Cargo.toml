@@ -1,0 +1,23 @@
+[package]
+name = "oak"
+description = "The Dryad package manager."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "oak"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+oak-core = { path = "../oak-core" }
+oak-spec = { path = "../oak-spec" }
+oak-store = { path = "../oak-store" }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

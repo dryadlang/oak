@@ -22,13 +22,21 @@ version = "0.1.0"
 source = "path+../local"
 ```
 
-The project's own package is not listed.
+The project's own package is not listed. The `[requires]` table records what the
+project's manifest asked for, so Oak can tell whether the lockfile is still
+current:
+
+```toml
+[requires]
+"@acme/geom" = "^0.3 from https://github.com/acme/geom"
+```
 
 ## Fields
 
 | Field | Meaning |
 |-------|---------|
 | `version` (top level) | Format version. Oak refuses any value other than 1 |
+| `[requires]` | For each dependency in the project's `oak.toml`, an opaque text describing the requirement (`<selector> from <url>`, or `path <directory>`). Oak compares it with the manifest: any difference means the lockfile is stale. Optional when the project has no dependencies |
 | `name` | Package name |
 | `version` | The resolved semantic version |
 | `source` | `git+<url>#<commit>` or `path+<directory>` |
@@ -41,8 +49,8 @@ The project's own package is not listed.
   files of a local directory can change.
 - **One entry per name.** A project loads one version of each package, so two
   entries for one name are an error.
-- Every name in `dependencies` has its own entry, and a package does not list
-  itself.
+- Every name in `dependencies` and in `[requires]` has its own entry, and a
+  package does not list itself.
 - Unknown fields are errors.
 
 ## Errors
@@ -58,7 +66,7 @@ The project's own package is not listed.
 | `checksum-required` | A git package without a checksum |
 | `checksum-forbidden` | A path package with a checksum |
 | `duplicate-package` | Two entries with one name |
-| `unknown-dependency` | A dependency with no entry |
+| `unknown-dependency` | A dependency, or a `[requires]` name, with no entry |
 | `self-dependency` | A package that lists itself |
 
 Fixtures: [`spec/conformance/lockfile/`](../../spec/conformance/lockfile/).

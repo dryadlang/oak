@@ -21,6 +21,9 @@ pub struct ResolvedPackage {
 /// The chosen version of every package the root depends on, directly or not.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Resolution {
+    /// What the root package asked for, per dependency (see
+    /// `Lockfile::requires`).
+    pub requires: BTreeMap<PackageName, String>,
     /// One entry per name.
     pub packages: BTreeMap<PackageName, ResolvedPackage>,
 }
@@ -28,7 +31,10 @@ pub struct Resolution {
 impl Resolution {
     /// The lockfile for this resolution. Git packages need a checksum.
     pub fn into_lockfile(self) -> Result<Lockfile, ResolveError> {
-        let mut lockfile = Lockfile::default();
+        let mut lockfile = Lockfile {
+            requires: self.requires,
+            ..Lockfile::default()
+        };
         for (name, package) in self.packages {
             if matches!(package.pin, LockedSource::Git { .. }) && package.checksum.is_none() {
                 return Err(ResolveError::MissingChecksum(name));

@@ -1,0 +1,26 @@
+[package]
+name = "oak-core"
+description = "Oak's operations: install a project's dependencies."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+oak-link = { path = "../oak-link" }
+oak-resolve = { path = "../oak-resolve" }
+oak-source = { path = "../oak-source" }
+oak-spec = { path = "../oak-spec" }
+oak-store = { path = "../oak-store" }
+oak-tree = { path = "../oak-tree" }
+semver.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+oak-source = { path = "../oak-source" }
+oak-store = { path = "../oak-store" }
+oak-tree = { path = "../oak-tree" }
+tempfile.workspace = true
+
+[lints]
+workspace = true

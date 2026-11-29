@@ -148,6 +148,53 @@ pub fn copy_tree(from: &Path, to: &Path) -> Result<(), TreeError> {
     })
 }
 
+/// `root` and everything below it, parents before their children.
+fn paths_below(root: &Path) -> Result<Vec<PathBuf>, TreeError> {
+    let mut all = vec![root.to_owned()];
+    let mut next = 0;
+    while let Some(dir) = all.get(next).cloned() {
+        next += 1;
+        if !dir.is_dir() {
+            continue;
+        }
+        for entry in fs::read_dir(&dir).map_err(io_error(&dir))? {
+            all.push(entry.map_err(io_error(&dir))?.path());
+        }
+    }
+    Ok(all)
+}
+
+#[cfg(unix)]
+fn change_mode(path: &Path, change: impl Fn(u32) -> u32) -> Result<(), TreeError> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = fs::symlink_metadata(path)
+        .map_err(io_error(path))?
+        .permissions()
+        .mode();
+    fs::set_permissions(path, fs::Permissions::from_mode(change(mode))).map_err(io_error(path))
+}
+
+#[cfg(not(unix))]
+fn change_mode(_: &Path, _: impl Fn(u32) -> u32) -> Result<(), TreeError> {
+    Ok(())
+}
+
+/// Removes write permission from everything under `root` (and `root`), so a
+/// tree cannot be changed by accident.
+pub fn make_read_only(root: &Path) -> Result<(), TreeError> {
+    paths_below(root)?
+        .iter()
+        .try_for_each(|path| change_mode(path, |mode| mode & !0o222))
+}
+
+/// Gives the owner write permission on everything under `root` (and `root`),
+/// so the tree can be edited or deleted.
+pub fn make_writable(root: &Path) -> Result<(), TreeError> {
+    paths_below(root)?
+        .iter()
+        .try_for_each(|path| change_mode(path, |mode| mode | 0o200))
+}
+
 /// The canonical hash of the directory `root`.
 pub fn hash_dir(root: &Path) -> Result<TreeHash, TreeError> {
     Ok(TreeHash::compute(&read_entries(root)?)?)
@@ -287,6 +334,31 @@ mod tests {
             copy_tree(from.path(), to.path()),
             Err(TreeError::Io { .. })
         ));
+    }
+
+    #[test]
+    fn permissions_can_be_removed_and_restored_for_a_whole_tree() {
+        let dir = TempDir::new().unwrap();
+        write(dir.path(), "a.dyd", "1");
+        write(dir.path(), "src/b.dyd", "2");
+        let writable = |path: &str| {
+            fs::metadata(dir.path().join(path))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o200
+                != 0
+        };
+        make_read_only(dir.path()).unwrap();
+        for path in ["", "a.dyd", "src", "src/b.dyd"] {
+            assert!(!writable(path), "{path:?}");
+        }
+        make_writable(dir.path()).unwrap();
+        for path in ["", "a.dyd", "src", "src/b.dyd"] {
+            assert!(writable(path), "{path:?}");
+        }
+        let error = make_read_only(&dir.path().join("missing")).unwrap_err();
+        assert!(matches!(error, TreeError::Io { .. }));
     }
 
     #[test]
