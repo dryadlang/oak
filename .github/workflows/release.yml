@@ -1,0 +1,161 @@
+name: Release
+
+# Pushing a tag vX.Y.Z builds the Oak tools for every supported platform and
+# publishes a GitHub release: one archive per tool and platform, and one
+# SHA256SUMS. The tag must equal the workspace version in Cargo.toml.
+#
+# Archive layout: <tool>-<version>-<target>/bin/<tool>[.exe] and LICENSE.
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  # A change to this file builds every platform (nothing is published), so a
+  # broken release pipeline is found in the pull request.
+  pull_request:
+    paths: [".github/workflows/release.yml"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)build and publish, for example v0.2.0"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The tools that are released, as cargo package names.
+  TOOLS: "oak"
+
+jobs:
+  version:
+    name: Check the tag matches the workspace version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - id: tag
+        run: |
+          declared=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p}' Cargo.toml)
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            tag="v$declared-pr"
+          else
+            tag="${{ github.event.inputs.tag || github.ref_name }}"
+          fi
+          version="${tag#v}"
+          if [ "${version%%-*}" != "$declared" ]; then
+            echo "::error::tag $tag does not match the workspace version $declared in Cargo.toml"
+            exit 1
+          fi
+          case "$version" in *-*) prerelease=true ;; *) prerelease=false ;; esac
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-linux, os: ubuntu-22.04, triple: x86_64-unknown-linux-gnu }
+          - { target: aarch64-linux, os: ubuntu-22.04-arm, triple: aarch64-unknown-linux-gnu }
+          - { target: x86_64-macos, os: macos-15-intel, triple: x86_64-apple-darwin }
+          - { target: aarch64-macos, os: macos-15, triple: aarch64-apple-darwin }
+          - { target: x86_64-windows, os: windows-latest, triple: x86_64-pc-windows-msvc }
+          - { target: aarch64-windows, os: windows-11-arm, triple: aarch64-pc-windows-msvc }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.sha || needs.version.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Build
+        run: |
+          args=()
+          for tool in $TOOLS; do args+=(-p "$tool"); done
+          cargo build --release --locked --target "${{ matrix.triple }}" "${args[@]}"
+
+      - name: Package
+        run: |
+          version="${{ needs.version.outputs.version }}"
+          exe=""
+          [ "$RUNNER_OS" = "Windows" ] && exe=".exe"
+          mkdir -p out
+          for tool in $TOOLS; do
+            name="$tool-$version-${{ matrix.target }}"
+            rm -rf "stage/$name" && mkdir -p "stage/$name/bin"
+            cp "target/${{ matrix.triple }}/release/$tool$exe" "stage/$name/bin/"
+            cp LICENSE "stage/$name/"
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              (cd stage && 7z a -tzip -bso0 "../out/$name.zip" "$name")
+              archive="$name.zip"
+            else
+              tar -C stage -czf "out/$name.tar.gz" "$name"
+              archive="$name.tar.gz"
+            fi
+            (cd out && sha256sum "$archive" > "$archive.sha256")
+          done
+
+      - name: Check the unpacked tools run
+        run: |
+          version="${{ needs.version.outputs.version }}"
+          exe=""
+          [ "$RUNNER_OS" = "Windows" ] && exe=".exe"
+          for tool in $TOOLS; do
+            "stage/$tool-$version-${{ matrix.target }}/bin/$tool$exe" --version
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oak-${{ matrix.target }}
+          path: out/*
+
+  publish:
+    name: Publish the release
+    if: github.event_name != 'pull_request'
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: One checksum file for every archive
+        working-directory: assets
+        run: |
+          cat ./*.sha256 | sort -k2 > SHA256SUMS
+          rm ./*.sha256
+          cat SHA256SUMS
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="${{ needs.version.outputs.tag }}"
+          flags=()
+          [ "${{ needs.version.outputs.prerelease }}" = "true" ] && flags+=(--prerelease)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" assets/* --clobber
+          else
+            gh release create "$tag" assets/* --title "Oak $tag" --generate-notes --verify-tag "${flags[@]}"
+          fi
