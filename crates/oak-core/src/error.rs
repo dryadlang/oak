@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use oak_link::LinkError;
 use oak_resolve::ResolveError;
 use oak_source::SourceError;
-use oak_spec::{LockfileError, ManifestError};
+use oak_spec::{LockfileError, ManifestError, PackageName};
+
+use crate::{EditError, ProviderFailure};
 use oak_store::StoreError;
 
 /// Why an installation failed.
@@ -47,6 +49,21 @@ pub enum InstallError {
     /// `dryad_modules/` could not be updated.
     #[error(transparent)]
     Link(#[from] LinkError),
+    /// The package to add could not be looked at.
+    #[error(transparent)]
+    Provider(#[from] ProviderFailure),
+    /// `oak.toml` could not be edited.
+    #[error(transparent)]
+    Edit(#[from] EditError),
+    /// There is no `oak.lock` to read.
+    #[error("oak.lock does not exist: run `oak install` first")]
+    NoLock,
+    /// The package is not in `oak.lock`.
+    #[error("{0} is not installed")]
+    NotInstalled(PackageName),
+    /// `oak init` found a project already.
+    #[error("{} already exists", .0.display())]
+    AlreadyExists(PathBuf),
     /// A filesystem operation failed.
     #[error("{}: {source}", path.display())]
     Io {

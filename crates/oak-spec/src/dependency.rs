@@ -175,9 +175,22 @@ fn selector(kind: &'static str, value: &str) -> Result<Selector, DependencyError
 
 /// `host:owner/repo@range`.
 fn parse_shorthand(text: &str) -> Result<Source, DependencyError> {
+    let (repo, range) = text
+        .split_once('@')
+        .ok_or_else(|| DependencyError::BadShorthand(text.to_owned()))?;
+    let url = shorthand_url(repo)?;
+    let req =
+        VersionReq::parse(range).map_err(|_| DependencyError::BadVersionReq(range.to_owned()))?;
+    Ok(Source::Git {
+        url,
+        selector: Selector::Version(req),
+    })
+}
+
+/// The URL for `host:owner/repo` (no range), for the hosts the shorthand knows.
+pub fn shorthand_url(text: &str) -> Result<String, DependencyError> {
     let bad = || DependencyError::BadShorthand(text.to_owned());
-    let (host, rest) = text.split_once(':').ok_or_else(bad)?;
-    let (repo, range) = rest.split_once('@').ok_or_else(bad)?;
+    let (host, repo) = text.split_once(':').ok_or_else(bad)?;
     let prefix = HOSTS
         .iter()
         .find(|(name, _)| *name == host)
@@ -188,15 +201,33 @@ fn parse_shorthand(text: &str) -> Result<Source, DependencyError> {
         (parts.next(), parts.next(), parts.next()),
         (Some(owner), Some(name), None) if valid_repo_segment(owner) && valid_repo_segment(name)
     );
-    if !well_formed {
-        return Err(bad());
+    match well_formed {
+        true => Ok(format!("{prefix}{repo}")),
+        false => Err(bad()),
     }
-    let req =
-        VersionReq::parse(range).map_err(|_| DependencyError::BadVersionReq(range.to_owned()))?;
-    Ok(Source::Git {
-        url: format!("{prefix}{repo}"),
-        selector: Selector::Version(req),
-    })
+}
+
+impl Source {
+    /// Parses `host:owner/repo@range`.
+    pub fn from_shorthand(text: &str) -> Result<Self, DependencyError> {
+        parse_shorthand(text)
+    }
+
+    /// The `host:owner/repo@range` form of this source, when it has one: a git
+    /// dependency on a known host selected by a version range.
+    pub fn to_shorthand(&self) -> Option<String> {
+        let Self::Git {
+            url,
+            selector: Selector::Version(requirement),
+        } = self
+        else {
+            return None;
+        };
+        let (host, prefix) = HOSTS.iter().find(|(_, prefix)| url.starts_with(prefix))?;
+        let repo = &url[prefix.len()..];
+        let text = format!("{host}:{repo}");
+        (shorthand_url(&text).as_deref() == Ok(url)).then(|| format!("{text}@{requirement}"))
+    }
 }
 
 fn valid_repo_segment(segment: &str) -> bool {
@@ -357,6 +388,53 @@ mod tests {
             )
         );
         assert!(dep("\"codeberg:a/b@~1.1\"").is_ok());
+    }
+
+    #[test]
+    fn shorthand_urls_and_the_shorthand_form_agree() {
+        assert_eq!(
+            shorthand_url("github:acme/math").unwrap(),
+            "https://github.com/acme/math"
+        );
+        assert_eq!(
+            shorthand_url("gitlab:g/p").unwrap(),
+            "https://gitlab.com/g/p"
+        );
+        for text in ["acme/math", "github:acme", "github:a/b/c", "bitbucket:a/b"] {
+            assert!(shorthand_url(text).is_err(), "{text}");
+        }
+        for text in [
+            "github:acme/math@^1.2",
+            "gitlab:g/p.q@>=1, <3",
+            "codeberg:a/b@~1.1.0",
+        ] {
+            let source = Source::from_shorthand(text).unwrap();
+            assert_eq!(source.to_shorthand().as_deref(), Some(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn only_known_hosts_with_version_ranges_have_a_shorthand() {
+        let table = |text: &str| dep(text).unwrap().source;
+        assert_eq!(
+            table("{ git = \"https://example.com/a/b\", version = \"1\" }").to_shorthand(),
+            None
+        );
+        assert_eq!(
+            table("{ git = \"https://github.com/a/b\", tag = \"v1\" }").to_shorthand(),
+            None
+        );
+        assert_eq!(table("{ path = \"p\" }").to_shorthand(), None);
+        assert_eq!(
+            table("{ git = \"https://github.com/a/b/c\", version = \"1\" }").to_shorthand(),
+            None
+        );
+        assert_eq!(
+            table("{ git = \"https://github.com/a/b\", version = \"1\" }")
+                .to_shorthand()
+                .as_deref(),
+            Some("github:a/b@^1")
+        );
     }
 
     #[test]

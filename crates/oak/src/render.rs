@@ -1,6 +1,8 @@
 //! Plain-text rendering of progress events and the final summary.
 
-use oak_core::{Event, Report};
+use oak_core::{Added, Event, Report, TreeNode};
+use oak_spec::PackageName;
+use serde_json::{json, Value};
 
 /// One line for an event, or nothing for events not worth a line.
 pub fn event_line(event: &Event) -> Option<String> {
@@ -38,6 +40,90 @@ pub fn summary(report: &Report) -> String {
             report.cached
         ),
     }
+}
+
+/// The line after `oak add`.
+pub fn added(added: &Added) -> String {
+    let verb = match added.replaced {
+        true => "Updated",
+        false => "Added",
+    };
+    format!("{verb} {} {}", added.name, added.version)
+}
+
+fn tree_lines(nodes: &[TreeNode], prefix: &str, out: &mut String) {
+    for (index, node) in nodes.iter().enumerate() {
+        let last = index + 1 == nodes.len();
+        let (branch, indent) = match last {
+            true => ("└── ", "    "),
+            false => ("├── ", "│   "),
+        };
+        let mark = match node.repeated {
+            true => " (*)",
+            false => "",
+        };
+        out.push_str(&format!(
+            "{prefix}{branch}{} {}{mark}\n",
+            node.name, node.version
+        ));
+        tree_lines(&node.children, &format!("{prefix}{indent}"), out);
+    }
+}
+
+/// The tree as text. The project's own dependencies are at the top level, and
+/// `(*)` marks a package whose dependencies were listed already.
+pub fn tree_text(roots: &[TreeNode]) -> String {
+    let mut out = String::new();
+    for node in roots {
+        let mark = match node.repeated {
+            true => " (*)",
+            false => "",
+        };
+        out.push_str(&format!("{} {}{mark}\n", node.name, node.version));
+        tree_lines(&node.children, "", &mut out);
+    }
+    out
+}
+
+fn node_json(node: &TreeNode) -> Value {
+    json!({
+        "name": node.name.to_string(),
+        "version": node.version.to_string(),
+        "repeated": node.repeated,
+        "dependencies": node.children.iter().map(node_json).collect::<Vec<_>>(),
+    })
+}
+
+/// The tree as JSON.
+pub fn tree_json(roots: &[TreeNode]) -> String {
+    Value::Array(roots.iter().map(node_json).collect()).to_string()
+}
+
+fn chain(path: &[PackageName]) -> String {
+    path.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" > ")
+}
+
+/// The chains that lead to `name`, as text.
+pub fn why_text(name: &PackageName, paths: &[Vec<PackageName>]) -> String {
+    match paths.is_empty() {
+        true => format!("{name} is in oak.lock, but nothing depends on it\n"),
+        false => paths
+            .iter()
+            .map(|path| format!("{}\n", chain(path)))
+            .collect(),
+    }
+}
+
+/// The chains that lead to `name`, as JSON.
+pub fn why_json(name: &PackageName, paths: &[Vec<PackageName>]) -> String {
+    let paths: Vec<Vec<String>> = paths
+        .iter()
+        .map(|path| path.iter().map(ToString::to_string).collect())
+        .collect();
+    json!({ "package": name.to_string(), "paths": paths }).to_string()
 }
 
 #[cfg(test)]
@@ -118,5 +204,52 @@ mod tests {
             ..Report::default()
         };
         assert!(summary(&lock_only).starts_with("Installed 2 packages"));
+    }
+
+    fn node(text: &str, repeated: bool, children: Vec<TreeNode>) -> TreeNode {
+        TreeNode {
+            name: name(text),
+            version: "1.0.0".parse().unwrap(),
+            repeated,
+            children,
+        }
+    }
+
+    #[test]
+    fn the_tree_is_drawn_with_branches() {
+        let roots = vec![
+            node(
+                "a",
+                false,
+                vec![
+                    node("core", false, vec![]),
+                    node("util", false, vec![node("core", true, vec![])]),
+                ],
+            ),
+            node("util", true, vec![]),
+        ];
+        assert_eq!(
+            tree_text(&roots),
+            "a 1.0.0\n├── core 1.0.0\n└── util 1.0.0\n    └── core 1.0.0 (*)\nutil 1.0.0 (*)\n"
+        );
+        assert_eq!(tree_text(&[]), "");
+        let json: Value = serde_json::from_str(&tree_json(&roots)).unwrap();
+        assert_eq!(
+            json[0]["dependencies"][1]["dependencies"][0]["repeated"],
+            true
+        );
+        assert_eq!(json[1]["name"], "util");
+    }
+
+    #[test]
+    fn why_prints_each_chain() {
+        let paths = vec![vec![name("a"), name("core")], vec![name("core")]];
+        assert_eq!(why_text(&name("core"), &paths), "a > core\ncore\n");
+        assert_eq!(
+            why_text(&name("core"), &[]),
+            "core is in oak.lock, but nothing depends on it\n"
+        );
+        let json: Value = serde_json::from_str(&why_json(&name("core"), &paths)).unwrap();
+        assert_eq!(json["paths"][0][1], "core");
     }
 }

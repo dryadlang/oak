@@ -122,3 +122,178 @@ fn help_and_version_work_and_unknown_commands_fail() {
     let unknown = fixture.oak(&["frobnicate"]);
     assert_eq!(unknown.status.code(), Some(2));
 }
+
+/// A second local package that depends on nothing, next to `greet`.
+fn add_local(fixture: &Fixture, name: &str) {
+    let dir = fixture.project().join("libs").join(name);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("oak.toml"),
+        format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n"),
+    )
+    .unwrap();
+    fs::write(dir.join(format!("{name}.dyd")), "x").unwrap();
+}
+
+#[test]
+fn init_names_the_package_after_the_directory() {
+    let fixture = Fixture::new();
+    let dir = fixture.dir.path().join("My Tool");
+    fs::create_dir(&dir).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_oak"))
+        .arg("init")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "Created oak.toml for my-tool\n");
+    assert!(fs::read_to_string(dir.join("oak.toml"))
+        .unwrap()
+        .contains("name = \"my-tool\""));
+
+    let again = Command::new(env!("CARGO_BIN_EXE_oak"))
+        .arg("init")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(again.status.code(), Some(1));
+    assert!(
+        stderr(&again).contains("oak.toml already exists"),
+        "{}",
+        stderr(&again)
+    );
+
+    let named = fixture.oak(&[
+        "init",
+        "@acme/other",
+        "-C",
+        dir.join("sub").to_str().unwrap(),
+    ]);
+    assert!(named.status.success(), "{}", stderr(&named));
+    assert!(stdout(&named).ends_with("@acme/other\n"));
+}
+
+#[test]
+fn add_and_remove_change_the_manifest_and_the_modules() {
+    let fixture = Fixture::new();
+    add_local(&fixture, "extra");
+    let added = fixture.oak(&["add", "./libs/extra"]);
+    assert!(added.status.success(), "{}", stderr(&added));
+    assert!(
+        stdout(&added).contains("Added extra 1.0.0\n"),
+        "{}",
+        stdout(&added)
+    );
+    assert!(
+        stdout(&added).contains("Installed 2 packages"),
+        "{}",
+        stdout(&added)
+    );
+    assert!(fixture
+        .project()
+        .join("dryad_modules/extra/extra.dyd")
+        .exists());
+    assert!(fs::read_to_string(fixture.project().join("oak.toml"))
+        .unwrap()
+        .contains("extra = { path = \"./libs/extra\" }"));
+
+    let again = fixture.oak(&["add", "./libs/extra"]);
+    assert!(
+        stdout(&again).contains("Updated extra 1.0.0\n"),
+        "{}",
+        stdout(&again)
+    );
+
+    let removed = fixture.oak(&["remove", "extra"]);
+    assert!(removed.status.success(), "{}", stderr(&removed));
+    assert!(
+        stdout(&removed).ends_with("Removed extra\n"),
+        "{}",
+        stdout(&removed)
+    );
+    assert!(!fixture.project().join("dryad_modules/extra").exists());
+    assert!(fixture.project().join("dryad_modules/greet").exists());
+
+    let missing = fixture.oak(&["remove", "extra"]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert_eq!(
+        stderr(&missing),
+        "error: extra is not a dependency of this project\n"
+    );
+}
+
+#[test]
+fn add_rejects_bad_specs_before_touching_anything() {
+    let fixture = Fixture::new();
+    let before = fs::read_to_string(fixture.project().join("oak.toml")).unwrap();
+    let cases: [(&[&str], &str); 4] = [
+        (&["add", "http://example.com/a"], "unsupported git URL"),
+        (&["add", "bitbucket:a/b"], "unknown"),
+        (
+            &["add", "./libs/greet", "--tag", "v1"],
+            "a local directory has no versions: --tag",
+        ),
+        (
+            &["add", "github:a/b", "--tag", "v1", "--branch", "main"],
+            "use only one of",
+        ),
+    ];
+    for (args, message) in cases {
+        let output = fixture.oak(args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(
+            stderr(&output).contains(message),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(fixture.project().join("oak.toml")).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn tree_and_why_read_the_lock() {
+    let fixture = Fixture::new();
+    let early = fixture.oak(&["tree"]);
+    assert_eq!(early.status.code(), Some(1));
+    assert_eq!(
+        stderr(&early),
+        "error: oak.lock does not exist: run `oak install` first\n"
+    );
+
+    fixture.oak(&["install"]);
+    let tree = fixture.oak(&["tree"]);
+    assert_eq!(stdout(&tree), "greet 0.2.0\n");
+    let json = fixture.oak(&["tree", "--json"]);
+    assert_eq!(
+        stdout(&json),
+        "[{\"dependencies\":[],\"name\":\"greet\",\"repeated\":false,\"version\":\"0.2.0\"}]\n"
+    );
+    let why = fixture.oak(&["why", "greet"]);
+    assert_eq!(stdout(&why), "greet\n");
+    let why_json = fixture.oak(&["why", "greet", "--json"]);
+    assert_eq!(
+        stdout(&why_json),
+        "{\"package\":\"greet\",\"paths\":[[\"greet\"]]}\n"
+    );
+    let unknown = fixture.oak(&["why", "ghost"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert_eq!(stderr(&unknown), "error: ghost is not installed\n");
+    let invalid = fixture.oak(&["why", "Not A Name"]);
+    assert_eq!(invalid.status.code(), Some(2));
+}
+
+#[test]
+fn update_installs_again_ignoring_the_lock() {
+    let fixture = Fixture::new();
+    fixture.oak(&["install"]);
+    let update = fixture.oak(&["update"]);
+    assert!(update.status.success(), "{}", stderr(&update));
+    assert!(
+        stdout(&update).starts_with("Resolving dependencies\n"),
+        "{}",
+        stdout(&update)
+    );
+}

@@ -43,9 +43,9 @@ pub struct Report {
 
 /// Installs a project's dependencies.
 pub struct Installer {
-    project: Project,
-    store: Store,
-    git: GitOptions,
+    pub(crate) project: Project,
+    pub(crate) store: Store,
+    pub(crate) git: GitOptions,
     linker: Box<dyn Linker>,
 }
 
@@ -100,7 +100,7 @@ impl Installer {
         self
     }
 
-    fn read_manifest(&self) -> Result<Manifest, InstallError> {
+    pub(crate) fn read_manifest(&self) -> Result<Manifest, InstallError> {
         let path = self.project.manifest_path();
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
@@ -117,7 +117,7 @@ impl Installer {
         Manifest::parse(&text).map_err(|error| InstallError::Manifest { path, error })
     }
 
-    fn read_lock(&self) -> Result<Option<Lockfile>, InstallError> {
+    pub(crate) fn read_lock(&self) -> Result<Option<Lockfile>, InstallError> {
         let path = self.project.lock_path();
         match fs::read_to_string(&path) {
             Ok(text) => Lockfile::parse(&text)

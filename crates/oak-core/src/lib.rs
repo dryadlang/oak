@@ -11,14 +11,22 @@
 //! Progress is reported as [`Event`]s, so a plain printer and a terminal UI can
 //! be two views of the same run.
 
+mod edit;
 mod error;
 mod event;
+mod graph;
 mod install;
+mod manage;
 mod project;
 mod provider;
+mod spec;
 
+pub use edit::{add_dependency, default_package_name, new_manifest, remove_dependency, EditError};
 pub use error::InstallError;
 pub use event::Event;
+pub use graph::{tree, why, TreeNode};
 pub use install::{Installer, Mode, Report};
+pub use manage::{init, read_lock, Added};
 pub use project::Project;
-pub use provider::{ProviderFailure, SourceProvider};
+pub use provider::{Found, ProviderFailure, SourceProvider};
+pub use spec::{parse_origin, Origin, SelectorFlags, SpecError};
